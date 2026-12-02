@@ -25,6 +25,14 @@ export default function App() {
     document.documentElement.lang = lang;
   }, [lang]);
 
+  // Logging in as someone else in another tab replaces the saved login: reload so
+  // this tab never acts as a different user than it shows.
+  useEffect(() => {
+    const onStorage = (e) => { if (e.key === 'voicely_token') window.location.reload(); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
   useEffect(() => {
     if (!getToken()) return;
     api('/me')

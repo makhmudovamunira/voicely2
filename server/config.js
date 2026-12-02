@@ -27,6 +27,8 @@ export const config = {
   translate: {
     provider: process.env.TRANSLATE_PROVIDER || 'auto',
     googleApiKey: process.env.GOOGLE_TRANSLATE_API_KEY,
+    azureKey: process.env.AZURE_TRANSLATOR_KEY,
+    azureRegion: process.env.AZURE_TRANSLATOR_REGION || process.env.AZURE_SPEECH_REGION || 'westeurope',
     myMemoryEmail: process.env.MYMEMORY_EMAIL,
   },
 };

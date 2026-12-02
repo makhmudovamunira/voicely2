@@ -34,6 +34,27 @@ Har bir jumla gapirib bo'lingach (qisqa pauzadan keyin) taxminan 1–2 soniyada 
 - Qo'ng'iroq qabul qilish uchun suhbatdosh saytni ochib turgan bo'lishi kerak.
 - Sayt **https** orqali ochilishi kerak (Render buni o'zi beradi), aks holda mikrofon ishlamaydi.
 
+## Tarjima sozlamalari
+
+Server quyidagi xizmatlarni navbat bilan sinaydi; birinchi ishlagani ishlatiladi:
+
+| Xizmat | Narxi | Izoh |
+|---|---|---|
+| **Azure AI Translator** (tavsiya) | Oyiga 2 000 000 belgigacha bepul | `AZURE_TRANSLATOR_KEY` va `AZURE_TRANSLATOR_REGION` |
+| Google Cloud Translation | Oyiga 500 000 belgigacha bepul (karta kerak) | `GOOGLE_TRANSLATE_API_KEY` |
+| Microsoft Edge tarjimoni | Bepul, kalitsiz | Norasmiy |
+| Google bepul endpoint, MyMemory | Bepul, kalitsiz | Server IP manzillaridan ko'pincha bloklanadi |
+
+Agar server tarjima qila olmasa, tinglovchining brauzeri o'zi tarjima qiladi. Bu ham bo'lmasa, jumla noto'g'ri tilda o'qilmaydi, ekranda ogohlantirish chiqadi.
+
+**Tekshirish:** `https://SIZNING-SAYT/api/diag` sahifasi qaysi tarjima va ovoz xizmati ishlayotganini ko'rsatadi.
+
+**Azure kalitlarini olish (bitta hisob ikkalasi uchun):** https://portal.azure.com → "Create a resource" →
+1. **Translator** (Pricing tier: **F0 Free**, region: West Europe) → Keys and Endpoint → `AZURE_TRANSLATOR_KEY`, `AZURE_TRANSLATOR_REGION=westeurope`
+2. **Speech service** (Pricing tier: **F0 Free**, region: West Europe) → Keys and Endpoint → `AZURE_SPEECH_KEY`, `AZURE_SPEECH_REGION=westeurope`
+
+So'ng Render → xizmatingiz → **Environment** → shu kalitlarni qo'shing → **Save**. Render o'zi qayta ishga tushadi.
+
 ## Ovoz (TTS) sozlamalari
 
 | Variant | Narxi | Izoh |

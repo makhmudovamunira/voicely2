@@ -144,3 +144,17 @@ export async function synthesize(text, lang, gender = 'female') {
   }
   return null;
 }
+
+export async function diagnoseTts() {
+  const results = {};
+  for (const name of chain()) {
+    const started = Date.now();
+    try {
+      const audio = await providers[name]('Salom', 'uz', VOICES.uz.female);
+      results[name] = { ok: true, bytes: audio.length, ms: Date.now() - started };
+    } catch (err) {
+      results[name] = { ok: false, error: String(err.message).slice(0, 160), ms: Date.now() - started };
+    }
+  }
+  return results;
+}

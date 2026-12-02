@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t, langInfo, errorText } from '../i18n.js';
 import { canRecognize, Listener, SpeechQueue } from '../voice.js';
+import { translateInBrowser } from '../translate.js';
 import { Avatar } from './GroupInfoModal.jsx';
 
 export default function CallScreen({ call, user, socket, subscribe, onHangup }) {
@@ -67,12 +68,32 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
   useEffect(() => subscribe((type, payload) => {
     if (payload?.callId !== call.callId) return;
     if (type === 'call:phrase') {
-      setLines((list) => [...list, payload]);
-      if (!payload.mine) {
-        setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
-        setSpeakingId(payload.sender.id);
-        queue.current?.push(payload.text, payload.lang, payload.voice);
+      if (payload.mine || !payload.translationFailed) {
+        setLines((list) => [...list, payload]);
+        if (!payload.mine) {
+          setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
+          setSpeakingId(payload.sender.id);
+          queue.current?.push(payload.text, payload.lang, payload.voice);
+        }
+        return;
       }
+      // The server could not translate: translate here, and never speak the
+      // untranslated words with a voice of the wrong language.
+      setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
+      const pending = { ...payload, text: payload.original, pendingTranslation: true };
+      setLines((list) => [...list, pending]);
+      translateInBrowser(payload.original, payload.lang, payload.originalLang).then((translated) => {
+        const done = translated
+          ? { ...payload, text: translated, translated: true, translationFailed: false }
+          : { ...payload, text: payload.original, failedTranslation: true };
+        setLines((list) => list.map((m) => (m.id === payload.id ? done : m)));
+        if (translated) {
+          setSpeakingId(payload.sender.id);
+          queue.current?.push(translated, payload.lang, payload.voice);
+        } else {
+          setError(s.translationDown);
+        }
+      });
     } else if (type === 'call:interim') {
       setInterims((m) => ({ ...m, [payload.userId]: payload.text }));
     }
@@ -129,10 +150,11 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
           <p className="muted center small">{connected ? s.noTranscript : ''}</p>
         )}
         {lines.map((m) => (
-          <div key={m.id} className={`line ${m.mine ? 'mine' : ''}`}>
+          <div key={m.id} className={`line ${m.mine ? 'mine' : ''} ${m.pendingTranslation ? 'live' : ''} ${m.failedTranslation ? 'failed' : ''}`}>
             {!m.mine && <div className="who">{m.sender.name}</div>}
             <div className="said">{m.text}</div>
             {m.translated && <div className="orig">{langInfo(m.originalLang).flag} {m.original}</div>}
+            {m.failedTranslation && <div className="orig">⚠️ {s.notTranslated}</div>}
           </div>
         ))}
         {liveOthers.map(([id, text]) => (

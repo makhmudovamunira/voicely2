@@ -206,6 +206,8 @@ function shapeMessage(row, viewerLang, translatedText) {
     text,
     lang: viewerLang,
     translated: !same && translatedText != null && translatedText !== row.text,
+    // The server could not translate; the listener's browser will try instead.
+    translationFailed: !same && translatedText == null,
     createdAt: row.created_at,
   };
 }

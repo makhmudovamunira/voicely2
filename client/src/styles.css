@@ -269,3 +269,4 @@ h1, h2, h3, h4 { margin: 0; }
   .round-btn { width: 54px; height: 54px; font-size: 22px; }
   .call-controls { gap: 14px; }
 }
+.line.failed { background: rgba(239,68,68,.35); }

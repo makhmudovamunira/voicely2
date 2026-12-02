@@ -12,7 +12,8 @@ import { mailEnabled } from './mail.js';
 import * as auth from './auth.js';
 import * as chat from './chat.js';
 import { setupCalls, activeCallFor } from './calls.js';
-import { synthesize, ttsAvailable } from './tts.js';
+import { synthesize, ttsAvailable, diagnoseTts } from './tts.js';
+import { diagnose as diagnoseTranslate } from './translate.js';
 
 const { HttpError, requireAuth, publicUser } = auth;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -24,7 +25,7 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      connectSrc: ["'self'", 'ws:', 'wss:'],
+      connectSrc: ["'self'", 'ws:', 'wss:', 'https://translate.googleapis.com', 'https://edge.microsoft.com', 'https://api-edge.cognitive.microsofttranslator.com'],
       imgSrc: ["'self'", 'data:'],
       styleSrc: ["'self'", "'unsafe-inline'"],
       scriptSrc: ["'self'"],
@@ -45,6 +46,18 @@ const idParam = (v) => {
 // ---------- Public ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled, serverVoice: ttsAvailable() }));
+
+// Shows which translation and voice services work from this server (no secrets).
+const diagLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5 });
+app.get('/api/diag', diagLimiter, wrap(async () => ({
+  translation: await diagnoseTranslate(),
+  voice: await diagnoseTts(),
+  keys: {
+    googleTranslate: Boolean(config.translate.googleApiKey),
+    azureTranslator: Boolean(config.translate.azureKey),
+    azureSpeech: Boolean(config.tts.azureKey),
+  },
+})));
 
 app.post('/api/auth/register', authLimiter, wrap((req) => auth.register(req.body)));
 app.post('/api/auth/verify', authLimiter, wrap((req) => auth.verify(req.body)));
