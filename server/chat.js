@@ -221,7 +221,7 @@ async function cacheTranslation(messageId, lang, text) {
 }
 
 async function translateRow(row, lang) {
-  const r = await translate(row.text, lang, row.lang);
+  const r = await translate(row.text, lang, row.lang, { strict: row.kind === 'speech' });
   if (r.ok) await cacheTranslation(row.id, lang, r.text);
   return r.ok ? r.text : null;
 }
@@ -264,17 +264,21 @@ export async function sendMessage(user, conversationId, rawText, kind = 'text') 
   );
   const targets = [...new Set(members.map((m) => m.language))];
 
-  // Translate first, so we can record the language that was actually written
-  // (people do not always type in their profile language).
+  // Speech was recognised in the speaker's own language, so that language is
+  // certain. Typed text may be in another language, so let the translator
+  // detect it and record the language that was actually written.
+  const strict = kind === 'speech';
   const results = new Map();
   await Promise.all(
     targets
-      .filter((lang) => lang !== user.language || targets.length === 1)
-      .map(async (lang) => results.set(lang, await translate(text, lang, user.language))),
+      .filter((lang) => lang !== user.language || (targets.length === 1 && !strict))
+      .map(async (lang) => results.set(lang, await translate(text, lang, user.language, { strict }))),
   );
   let sourceLang = user.language;
-  for (const r of results.values()) {
-    if (r.ok && r.detected && LANGUAGES.includes(r.detected)) { sourceLang = r.detected; break; }
+  if (!strict) {
+    for (const r of results.values()) {
+      if (r.ok && r.detected && LANGUAGES.includes(r.detected)) { sourceLang = r.detected; break; }
+    }
   }
 
   const row = (await query(

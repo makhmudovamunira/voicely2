@@ -11,9 +11,9 @@ import { migrate, query } from './db.js';
 import { mailEnabled } from './mail.js';
 import * as auth from './auth.js';
 import * as chat from './chat.js';
-import { setupCalls, activeCallFor } from './calls.js';
+import { setupCalls, activeCallFor, userChanged } from './calls.js';
 import { synthesize, ttsAvailable, diagnoseTts } from './tts.js';
-import { diagnose as diagnoseTranslate } from './translate.js';
+import { diagnose as diagnoseTranslate, providerStatus } from './translate.js';
 
 const { HttpError, requireAuth, publicUser } = auth;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -51,6 +51,8 @@ app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVeri
 const diagLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5 });
 app.get('/api/diag', diagLimiter, wrap(async () => ({
   translation: await diagnoseTranslate(),
+  // What happened on the last real phrase each service was asked to translate.
+  lastTranslations: providerStatus,
   voice: await diagnoseTts(),
   keys: {
     googleTranslate: Boolean(config.translate.googleApiKey),
@@ -79,6 +81,7 @@ app.patch('/api/me', wrap(async (req) => {
     'UPDATE users SET name = COALESCE($1, name), language = COALESCE($2, language), voice = COALESCE($3, voice) WHERE id = $4 RETURNING *',
     [cleanName ?? null, language ?? null, voice ?? null, req.user.id],
   );
+  userChanged(rows[0]);
   return { user: publicUser(rows[0]) };
 }));
 

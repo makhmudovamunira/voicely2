@@ -24,6 +24,13 @@ export function activeCallFor(conversationId) {
   return call ? { id: call.id, participants: call.participants.size } : null;
 }
 
+let onUserChanged = () => {};
+
+/** A participant changed their language or voice: update the live call so everyone sees it. */
+export function userChanged(user) {
+  onUserChanged(user);
+}
+
 export function setupCalls(io) {
   const room = (call) => `call:${call.id}`;
 
@@ -42,6 +49,14 @@ export function setupCalls(io) {
   }
 
   const broadcastState = (call) => io.to(room(call)).emit('call:state', stateOf(call));
+
+  onUserChanged = (user) => {
+    const call = calls.get(callOfUser.get(Number(user.id)));
+    const p = call?.participants.get(Number(user.id));
+    if (!p) return;
+    Object.assign(p.user, { name: user.name, language: user.language, voice: user.voice });
+    broadcastState(call);
+  };
 
   async function endCall(call, reason) {
     if (!calls.has(call.id)) return;

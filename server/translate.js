@@ -1,4 +1,4 @@
-import { config, LANGUAGES } from './config.js';
+import { config } from './config.js';
 
 // Translation providers are tried in order until one succeeds.
 // - google:   official Google Cloud Translation API (needs GOOGLE_TRANSLATE_API_KEY, 500k chars/month free)
@@ -123,35 +123,63 @@ function decodeEntities(s) {
 function normalizeLang(code) {
   if (!code) return null;
   const base = String(code).toLowerCase().split(/[-_]/)[0];
-  return LANGUAGES.includes(base) ? base : base;
+  return base || null;
+}
+
+// Lowercased letters/digits only, to compare a "translation" with its input.
+function bare(s) {
+  return String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/**
+ * Free services sometimes "succeed" but hand back the input unchanged (MyMemory
+ * does this for pairs it does not know). Speaking that text with the listener's
+ * voice is exactly the "I hear Uzbek instead of English" bug, so such a result
+ * counts as a failure. One-word phrases are allowed through: names and words
+ * like "OK" are legitimately the same in every language.
+ */
+export function looksUntranslated(input, output, source, target) {
+  if (!source || source === target) return false;
+  const a = bare(input);
+  return a.split(' ').length >= 2 && a === bare(output);
 }
 
 /**
  * Translate text into `target`. `sourceHint` is the sender's language and is
- * used when a provider cannot auto-detect.
+ * used when a provider cannot auto-detect. With `strict` the source language is
+ * known for sure (speech recognised in the speaker's language) and is passed to
+ * every provider instead of letting it guess: short Uzbek phrases are easily
+ * auto-detected as Turkish or English, which made the provider return the
+ * Uzbek words unchanged.
  * Returns { text, detected, ok } and never throws: on failure the original
  * text is returned with ok=false so the chat keeps working.
  */
-export async function translate(text, target, sourceHint) {
+export async function translate(text, target, sourceHint, { strict = false } = {}) {
   if (!text.trim()) return { text, detected: sourceHint, ok: true };
+  if (strict && sourceHint === target) return { text, detected: sourceHint, ok: true };
   let lastError;
   const chain = providerChain();
   for (const name of chain) {
     // Skip a provider that just failed (unless it is the last resort), so calls stay fast.
     if ((downUntil.get(name) || 0) > Date.now() && name !== chain[chain.length - 1]) continue;
     try {
-      // Let auto-detecting providers detect; mymemory needs the hint.
-      const source = name === 'mymemory' ? sourceHint : undefined;
+      // Let auto-detecting providers detect unless the source is known; mymemory always needs it.
+      const source = strict || name === 'mymemory' ? sourceHint : undefined;
       if (name === 'mymemory' && sourceHint === target) return { text, detected: sourceHint, ok: true };
       const result = await providers[name](text, target, source);
       if (!result?.text) throw new Error('empty translation');
+      const detected = strict ? sourceHint : normalizeLang(result.detected) || sourceHint;
+      if (name !== 'mock' && looksUntranslated(text, result.text, detected, target)) {
+        throw Object.assign(new Error('returned the text untranslated'), { keepUp: true });
+      }
       providerStatus[name] = { ok: true, at: new Date().toISOString() };
       downUntil.delete(name);
-      return { text: result.text, detected: normalizeLang(result.detected) || sourceHint, ok: true, provider: name };
+      return { text: result.text, detected, ok: true, provider: name };
     } catch (err) {
       lastError = err;
       providerStatus[name] = { ok: false, error: String(err.message).slice(0, 120), at: new Date().toISOString() };
-      downUntil.set(name, Date.now() + 60 * 1000);
+      // A provider that answered (just badly, for this phrase) is not down.
+      if (!err.keepUp) downUntil.set(name, Date.now() + 60 * 1000);
       console.warn(`[translate] ${name} failed: ${err.message}`);
     }
   }
@@ -159,15 +187,23 @@ export async function translate(text, target, sourceHint) {
   return { text, detected: sourceHint, ok: false };
 }
 
-/** Try every provider once with a sample phrase (for /api/diag). */
+/** Forget which providers recently failed (used by tests). */
+export function resetProviderState() {
+  downUntil.clear();
+  edgeToken = null;
+  for (const k of Object.keys(providerStatus)) delete providerStatus[k];
+}
+
+/** Try every provider once with a sample phrase, the way calls use them (for /api/diag). */
 export async function diagnose() {
   const results = {};
+  const sample = 'Salom, qalaysan?';
   for (const name of providerChain()) {
     const started = Date.now();
     try {
-      const source = name === 'mymemory' ? 'uz' : undefined;
-      const r = await providers[name]('Salom, qalaysan?', 'en', source);
-      results[name] = { ok: true, sample: r.text, ms: Date.now() - started };
+      const r = await providers[name](sample, 'en', 'uz');
+      const ok = name === 'mock' || !looksUntranslated(sample, r.text, 'uz', 'en');
+      results[name] = { ok, sample: r.text, ...(ok ? {} : { error: 'returned the text untranslated' }), ms: Date.now() - started };
     } catch (err) {
       results[name] = { ok: false, error: String(err.message).slice(0, 160), ms: Date.now() - started };
     }
