@@ -11,6 +11,8 @@ import { migrate, query } from './db.js';
 import { mailEnabled } from './mail.js';
 import * as auth from './auth.js';
 import * as chat from './chat.js';
+import { setupCalls, activeCallFor } from './calls.js';
+import { synthesize, ttsAvailable } from './tts.js';
 
 const { HttpError, requireAuth, publicUser } = auth;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -32,7 +34,7 @@ app.use(helmet({
 }));
 app.use(express.json({ limit: '100kb' }));
 
-const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).then((data) => res.json(data)).catch(next);
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res)).then((data) => { if (!res.headersSent) res.json(data); }).catch(next);
 const authLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
 const idParam = (v) => {
   const n = Number(v);
@@ -42,7 +44,7 @@ const idParam = (v) => {
 
 // ---------- Public ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
-app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled }));
+app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled, serverVoice: ttsAvailable() }));
 
 app.post('/api/auth/register', authLimiter, wrap((req) => auth.register(req.body)));
 app.post('/api/auth/verify', authLimiter, wrap((req) => auth.verify(req.body)));
@@ -55,18 +57,34 @@ app.use('/api', requireAuth);
 
 app.get('/api/me', wrap((req) => ({ user: publicUser(req.user) })));
 app.patch('/api/me', wrap(async (req) => {
-  const { name, language } = req.body;
+  const { name, language, voice } = req.body;
   if (language !== undefined && !isLanguage(language)) throw new HttpError(400, 'invalid_language');
+  if (voice !== undefined && !['female', 'male'].includes(voice)) throw new HttpError(400, 'invalid_voice');
   const cleanName = name !== undefined ? String(name).trim().slice(0, 60) : undefined;
   if (cleanName === '') throw new HttpError(400, 'name_required');
   const { rows } = await query(
-    'UPDATE users SET name = COALESCE($1, name), language = COALESCE($2, language) WHERE id = $3 RETURNING *',
-    [cleanName ?? null, language ?? null, req.user.id],
+    'UPDATE users SET name = COALESCE($1, name), language = COALESCE($2, language), voice = COALESCE($3, voice) WHERE id = $4 RETURNING *',
+    [cleanName ?? null, language ?? null, voice ?? null, req.user.id],
   );
   return { user: publicUser(rows[0]) };
 }));
 
-app.get('/api/conversations', wrap((req) => chat.listConversations(req.user)));
+app.get('/api/conversations', wrap(async (req) => {
+  const list = await chat.listConversations(req.user);
+  return list.map((c) => ({
+    ...c,
+    online: c.other ? isOnline(c.other.id) : undefined,
+    activeCall: activeCallFor(c.id),
+  }));
+}));
+app.get('/api/tts', wrap(async (req, res) => {
+  const lang = String(req.query.lang || '');
+  if (!isLanguage(lang)) throw new HttpError(400, 'invalid_language');
+  const audio = await synthesize(req.query.text, lang, req.query.voice);
+  if (!audio) throw new HttpError(503, 'tts_unavailable');
+  res.set({ 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' }).send(audio);
+  return undefined;
+}));
 app.get('/api/conversations/:id', wrap((req) => chat.getConversation(req.user, idParam(req.params.id))));
 app.post('/api/conversations/direct', wrap(async (req) => {
   const id = await chat.startDirect(req.user, req.body.email);
@@ -129,6 +147,9 @@ app.use((err, _req, res, _next) => {
 // ---------- Realtime ----------
 const server = http.createServer(app);
 const io = new SocketServer(server, { cors: config.isProd ? undefined : { origin: true } });
+
+const isOnline = (userId) => (io.sockets.adapter.rooms.get(`user:${userId}`)?.size || 0) > 0;
+setupCalls(io);
 
 function deliver(payloads) {
   for (const [userId, message] of payloads) io.to(`user:${userId}`).emit('message', message);

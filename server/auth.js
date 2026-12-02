@@ -18,7 +18,7 @@ export class HttpError extends Error {
 }
 
 export function publicUser(u) {
-  return { id: Number(u.id), email: u.email, name: u.name, language: u.language, verified: u.verified };
+  return { id: Number(u.id), email: u.email, name: u.name, language: u.language, voice: u.voice || 'female', verified: u.verified };
 }
 
 export function signToken(user) {

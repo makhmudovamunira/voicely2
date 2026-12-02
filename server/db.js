@@ -27,6 +27,8 @@ CREATE TABLE IF NOT EXISTS users (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS voice TEXT NOT NULL DEFAULT 'female';
+
 CREATE TABLE IF NOT EXISTS conversations (
   id          BIGSERIAL PRIMARY KEY,
   type        TEXT NOT NULL CHECK (type IN ('direct', 'group')),

@@ -134,6 +134,110 @@ const dict = {
   },
 };
 
+const N = {
+  uz: { uz: "o'zbek", ru: 'rus', en: 'ingliz', tr: 'turk' },
+  ruPrep: { uz: 'узбекском', ru: 'русском', en: 'английском', tr: 'турецком' },
+  en: { uz: 'Uzbek', ru: 'Russian', en: 'English', tr: 'Turkish' },
+  tr: { uz: 'Özbekçe', ru: 'Rusça', en: 'İngilizce', tr: 'Türkçe' },
+};
+
+const callDict = {
+  uz: {
+    tagline: "O'z tilingizda gapiring. Suhbatdoshingiz o'z tilida eshitadi.",
+    heroPoints: ["Jonli qo'ng'iroq: ovoz darhol tarjima qilinadi", "O'zbek, rus, ingliz va turk tillari", "Ikki kishilik va guruh qo'ng'iroqlari"],
+    chats: 'Kontaktlar', newChat: "Kontakt qo'shish", noChats: "Hali kontaktlar yo'q. Do'stingizni email orqali qo'shing yoki taklif havolasini yuboring.",
+    selectChat: "Kontaktni tanlang va qo'ng'iroq qiling",
+    call: "Qo'ng'iroq qilish", joinCall: "Qo'ng'iroqqa qo'shilish", calling: 'Chaqirilmoqda…', incomingCall: "Kiruvchi qo'ng'iroq",
+    incomingGroup: (g) => `«${g}» guruhi qo'ng'irog'i`, accept: 'Qabul qilish', decline: 'Rad etish', hangup: 'Tugatish',
+    mute: "Mikrofonni o'chirish", unmute: 'Mikrofonni yoqish', voiceOn: 'Tarjima ovozi yoqiq', voiceOff: "Tarjima ovozi o'chiq",
+    headphones: 'Quloqchin', headphonesHint: "Quloqchin taqqan bo'lsangiz yoqing: tarjima eshitilayotganda ham tinglayveraman.",
+    online: 'onlayn', offlineUser: 'onlayn emas', inCall: "qo'ng'iroqda",
+    ended: { declined: "Qo'ng'iroq rad etildi", no_answer: 'Javob berilmadi', hangup: "Qo'ng'iroq tugadi", left: "Qo'ng'iroq tugadi", disconnected: "Aloqa uzildi" },
+    speakNow: 'Gapiring, tinglayapman…', listeningPaused: 'Tarjima eshitilmoqda…', micMuted: "Mikrofon o'chiq",
+    micBlocked: "Mikrofonga ruxsat bering (manzil satridagi 🔒 belgisi orqali).",
+    needChrome: "Gapirish uchun Google Chrome yoki Microsoft Edge brauzeridan foydalaning. Hozir faqat eshita olasiz.",
+    transcript: 'Suhbat matni', noTranscript: "Hali hech narsa aytilmadi. Gapiring, so'zlaringiz tarjima qilinib yetkaziladi.",
+    history: "Oldingi qo'ng'iroqlar matni", noHistory: "Hali qo'ng'iroqlar bo'lmagan.",
+    callHint: (me, name, other) => `Siz ${N.uz[me]} tilida gapirasiz, ${name} esa ${N.uz[other]} tilida eshitadi.`,
+    groupHint: "Har bir ishtirokchi hammani o'z tilida eshitadi.",
+    myVoice: 'Mening ovozim (suhbatdoshlar shu ovozda eshitadi)', female: 'Ayol ovozi', male: 'Erkak ovozi',
+    tip: 'Maslahat: qisqa jumlalar bilan gapiring va har jumladan keyin biroz to\'xtang.',
+    errors: { nobody_online: "Suhbatdosh hozir onlayn emas. Qo'ng'iroq qabul qilishi uchun u Voicely'ni ochib turishi kerak.", call_not_found: "Qo'ng'iroq allaqachon tugagan" },
+  },
+  ru: {
+    tagline: 'Говорите на своём языке. Собеседник слышит на своём.',
+    heroPoints: ['Живой звонок: речь переводится сразу', 'Узбекский, русский, английский и турецкий', 'Личные и групповые звонки'],
+    chats: 'Контакты', newChat: 'Добавить контакт', noChats: 'Контактов пока нет. Добавьте друга по email или отправьте ссылку-приглашение.',
+    selectChat: 'Выберите контакт и позвоните',
+    call: 'Позвонить', joinCall: 'Присоединиться к звонку', calling: 'Вызов…', incomingCall: 'Входящий звонок',
+    incomingGroup: (g) => `Звонок в группе «${g}»`, accept: 'Принять', decline: 'Отклонить', hangup: 'Завершить',
+    mute: 'Выключить микрофон', unmute: 'Включить микрофон', voiceOn: 'Озвучка перевода включена', voiceOff: 'Озвучка перевода выключена',
+    headphones: 'Наушники', headphonesHint: 'Включите, если вы в наушниках: я буду слушать даже во время озвучки перевода.',
+    online: 'в сети', offlineUser: 'не в сети', inCall: 'в звонке',
+    ended: { declined: 'Звонок отклонён', no_answer: 'Нет ответа', hangup: 'Звонок завершён', left: 'Звонок завершён', disconnected: 'Связь прервалась' },
+    speakNow: 'Говорите, я слушаю…', listeningPaused: 'Звучит перевод…', micMuted: 'Микрофон выключен',
+    micBlocked: 'Разрешите доступ к микрофону (значок 🔒 в адресной строке).',
+    needChrome: 'Чтобы говорить, используйте Google Chrome или Microsoft Edge. Сейчас вы можете только слушать.',
+    transcript: 'Текст разговора', noTranscript: 'Пока ничего не сказано. Говорите, ваши слова будут переведены.',
+    history: 'Текст прошлых звонков', noHistory: 'Звонков ещё не было.',
+    callHint: (me, name, other) => `Вы говорите на ${N.ruPrep[me]}, а ${name} слышит на ${N.ruPrep[other]}.`,
+    groupHint: 'Каждый участник слышит всех на своём языке.',
+    myVoice: 'Мой голос (так меня слышат собеседники)', female: 'Женский голос', male: 'Мужской голос',
+    tip: 'Совет: говорите короткими фразами и делайте паузу после каждой.',
+    errors: { nobody_online: 'Собеседник сейчас не в сети. Чтобы принять звонок, у него должен быть открыт Voicely.', call_not_found: 'Звонок уже завершён' },
+  },
+  en: {
+    tagline: 'Speak your language. They hear theirs.',
+    heroPoints: ['Live calls: your voice is translated instantly', 'Uzbek, Russian, English and Turkish', 'One-to-one and group calls'],
+    chats: 'Contacts', newChat: 'Add contact', noChats: 'No contacts yet. Add a friend by email or send an invite link.',
+    selectChat: 'Pick a contact and call',
+    call: 'Call', joinCall: 'Join call', calling: 'Calling…', incomingCall: 'Incoming call',
+    incomingGroup: (g) => `Group call in "${g}"`, accept: 'Accept', decline: 'Decline', hangup: 'Hang up',
+    mute: 'Mute microphone', unmute: 'Unmute microphone', voiceOn: 'Translated voice on', voiceOff: 'Translated voice off',
+    headphones: 'Headphones', headphonesHint: "Turn on if you wear headphones: I'll keep listening while the translation plays.",
+    online: 'online', offlineUser: 'offline', inCall: 'in a call',
+    ended: { declined: 'Call declined', no_answer: 'No answer', hangup: 'Call ended', left: 'Call ended', disconnected: 'Connection lost' },
+    speakNow: "Speak, I'm listening…", listeningPaused: 'Playing translation…', micMuted: 'Microphone muted',
+    micBlocked: 'Allow microphone access (the 🔒 icon in the address bar).',
+    needChrome: 'To speak, use Google Chrome or Microsoft Edge. For now you can only listen.',
+    transcript: 'Transcript', noTranscript: 'Nothing said yet. Speak and your words will be translated.',
+    history: 'Past call transcripts', noHistory: 'No calls yet.',
+    callHint: (me, name, other) => `You speak ${N.en[me]}, ${name} hears ${N.en[other]}.`,
+    groupHint: 'Everyone hears everyone in their own language.',
+    myVoice: 'My voice (what others hear)', female: 'Female voice', male: 'Male voice',
+    tip: 'Tip: speak in short sentences and pause briefly after each one.',
+    errors: { nobody_online: 'They are not online right now. To receive a call they need to have Voicely open.', call_not_found: 'The call has already ended' },
+  },
+  tr: {
+    tagline: 'Kendi dilinde konuş. Karşındaki kendi dilinde duysun.',
+    heroPoints: ['Canlı arama: sesiniz anında çevrilir', 'Özbekçe, Rusça, İngilizce ve Türkçe', 'Bire bir ve grup aramaları'],
+    chats: 'Kişiler', newChat: 'Kişi ekle', noChats: 'Henüz kişi yok. Arkadaşınızı e-postayla ekleyin veya davet bağlantısı gönderin.',
+    selectChat: 'Bir kişi seçin ve arayın',
+    call: 'Ara', joinCall: 'Aramaya katıl', calling: 'Aranıyor…', incomingCall: 'Gelen arama',
+    incomingGroup: (g) => `"${g}" grup araması`, accept: 'Kabul et', decline: 'Reddet', hangup: 'Kapat',
+    mute: 'Mikrofonu kapat', unmute: 'Mikrofonu aç', voiceOn: 'Çeviri sesi açık', voiceOff: 'Çeviri sesi kapalı',
+    headphones: 'Kulaklık', headphonesHint: 'Kulaklık takıyorsanız açın: çeviri çalarken de dinlemeye devam ederim.',
+    online: 'çevrimiçi', offlineUser: 'çevrimdışı', inCall: 'aramada',
+    ended: { declined: 'Arama reddedildi', no_answer: 'Cevap yok', hangup: 'Arama sona erdi', left: 'Arama sona erdi', disconnected: 'Bağlantı koptu' },
+    speakNow: 'Konuşun, dinliyorum…', listeningPaused: 'Çeviri çalınıyor…', micMuted: 'Mikrofon kapalı',
+    micBlocked: 'Mikrofon erişimine izin verin (adres çubuğundaki 🔒 simgesi).',
+    needChrome: 'Konuşmak için Google Chrome veya Microsoft Edge kullanın. Şimdilik sadece dinleyebilirsiniz.',
+    transcript: 'Konuşma metni', noTranscript: 'Henüz bir şey söylenmedi. Konuşun, sözleriniz çevrilecek.',
+    history: 'Önceki aramaların metni', noHistory: 'Henüz arama yok.',
+    callHint: (me, name, other) => `Siz ${N.tr[me]} konuşursunuz, ${name} ${N.tr[other]} duyar.`,
+    groupHint: 'Herkes herkesi kendi dilinde duyar.',
+    myVoice: 'Sesim (karşı tarafın duyduğu)', female: 'Kadın sesi', male: 'Erkek sesi',
+    tip: 'İpucu: kısa cümlelerle konuşun ve her cümleden sonra kısa bir ara verin.',
+    errors: { nobody_online: 'Kişi şu anda çevrimiçi değil. Aramayı alabilmesi için Voicely açık olmalı.', call_not_found: 'Arama zaten sona erdi' },
+  },
+};
+
+for (const [code, extra] of Object.entries(callDict)) {
+  const { errors, ...rest } = extra;
+  Object.assign(dict[code], rest);
+  Object.assign(dict[code].errors, errors);
+}
+
 export function t(lang) {
   return dict[lang] || dict.uz;
 }

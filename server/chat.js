@@ -251,7 +251,7 @@ export async function listMessages(user, conversationId, beforeId, limit = 50) {
  * Store a message, translate it into every member's language, and return
  * one personalised payload per member: Map<userId, message>.
  */
-export async function sendMessage(user, conversationId, rawText) {
+export async function sendMessage(user, conversationId, rawText, kind = 'text') {
   await assertMember(conversationId, user.id);
   const text = String(rawText || '').trim().slice(0, MAX_MESSAGE_LEN);
   if (!text) throw new HttpError(400, 'empty_message');
@@ -276,8 +276,8 @@ export async function sendMessage(user, conversationId, rawText) {
   }
 
   const row = (await query(
-    `INSERT INTO messages (conversation_id, sender_id, text, lang) VALUES ($1, $2, $3, $4) RETURNING *`,
-    [conversationId, user.id, text, sourceLang],
+    `INSERT INTO messages (conversation_id, sender_id, text, lang, kind) VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [conversationId, user.id, text, sourceLang, kind],
   )).rows[0];
   row.sender_name = user.name;
 

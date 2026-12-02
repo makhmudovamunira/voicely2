@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { t } from '../i18n.js';
-import { canSpeak, speak } from '../voice.js';
+import { canSpeak, speakPhrase } from '../voice.js';
 
 export default function MessageBubble({ message, mine, showSender, lang }) {
   const s = t(lang);
@@ -22,7 +22,7 @@ export default function MessageBubble({ message, mine, showSender, lang }) {
             </button>
           )}
           {canSpeak && !message.pending && (
-            <button className="icon-btn tiny" onClick={() => speak(text, speakLang)} title={s.listen} aria-label={s.listen}>🔊</button>
+            <button className="icon-btn tiny" onClick={() => speakPhrase(text, speakLang)} title={s.listen} aria-label={s.listen}>🔊</button>
           )}
           <span className="time">{message.failed ? '⚠️' : message.pending ? '…' : time}</span>
         </div>

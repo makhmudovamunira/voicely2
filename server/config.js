@@ -19,6 +19,11 @@ export const config = {
     pass: process.env.SMTP_PASS,
     from: process.env.MAIL_FROM || process.env.SMTP_USER,
   },
+  tts: {
+    provider: process.env.TTS_PROVIDER || 'auto',
+    azureKey: process.env.AZURE_SPEECH_KEY,
+    azureRegion: process.env.AZURE_SPEECH_REGION || 'westeurope',
+  },
   translate: {
     provider: process.env.TRANSLATE_PROVIDER || 'auto',
     googleApiKey: process.env.GOOGLE_TRANSLATE_API_KEY,

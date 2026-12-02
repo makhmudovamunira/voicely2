@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, connectSocket } from '../api.js';
-import { t, langInfo } from '../i18n.js';
+import { t, langInfo, errorText } from '../i18n.js';
+import { startRingtone, stopRingtone, unlockAudio, setServerVoice } from '../voice.js';
 import { Avatar } from './GroupInfoModal.jsx';
-import ChatView from './ChatView.jsx';
+import ContactView from './ContactView.jsx';
 import NewChatModal from './NewChatModal.jsx';
 import SettingsModal from './SettingsModal.jsx';
+import IncomingCall from './IncomingCall.jsx';
+import CallScreen from './CallScreen.jsx';
 
 export default function ChatApp({ user, onUserChange, onLogout, initialConversation }) {
   const s = t(user.language);
@@ -13,27 +16,68 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
   const [filter, setFilter] = useState('');
   const [modal, setModal] = useState(null);
   const [connected, setConnected] = useState(true);
+  const [call, setCall] = useState(null);
+  const [incoming, setIncoming] = useState(null);
+  const [toast, setToast] = useState('');
   const socketRef = useRef(null);
   const listeners = useRef(new Set());
+  const callRef = useRef(null);
+  const incomingRef = useRef(null);
+
+  useEffect(() => { callRef.current = call; }, [call]);
+  useEffect(() => { incomingRef.current = incoming; }, [incoming]);
+
+  const showToast = useCallback((text) => {
+    setToast(text);
+    setTimeout(() => setToast(''), 4000);
+  }, []);
 
   const loadConversations = useCallback(() => {
     api('/conversations').then(setConversations).catch(() => {});
   }, []);
 
   useEffect(() => {
+    api('/config').then((c) => setServerVoice(Boolean(c.serverVoice))).catch(() => {});
+  }, []);
+
+  useEffect(() => {
     loadConversations();
     const socket = connectSocket();
     socketRef.current = socket;
+    const emit = (type, payload) => listeners.current.forEach((fn) => fn(type, payload));
     socket.on('connect', () => { setConnected(true); loadConversations(); });
     socket.on('disconnect', () => setConnected(false));
     socket.on('connect_error', (err) => { if (err.message === 'unauthorized') onLogout(); });
-    socket.on('conversations:changed', () => { loadConversations(); listeners.current.forEach((fn) => fn('conversations', null)); });
-    socket.on('message', (m) => listeners.current.forEach((fn) => fn('message', m)));
-    socket.on('typing', (e) => listeners.current.forEach((fn) => fn('typing', e)));
-    return () => socket.disconnect();
-  }, [loadConversations, onLogout]);
+    socket.on('conversations:changed', loadConversations);
 
-  // A language change re-translates the list.
+    socket.on('call:incoming', (invite) => {
+      if (callRef.current) return; // already on a call
+      setIncoming(invite);
+      startRingtone();
+      loadConversations();
+    });
+    socket.on('call:answered', ({ callId }) => {
+      if (incomingRef.current?.callId === callId && callRef.current?.callId !== callId) {
+        setIncoming(null);
+        stopRingtone();
+      }
+    });
+    socket.on('call:state', (state) => {
+      if (callRef.current?.callId === state.callId) setCall(state);
+    });
+    socket.on('call:ended', ({ callId, reason }) => {
+      if (incomingRef.current?.callId === callId) { setIncoming(null); stopRingtone(); }
+      if (callRef.current?.callId === callId) {
+        setCall(null);
+        showToast(t(user.language).ended[reason] || t(user.language).ended.hangup);
+      }
+      loadConversations();
+    });
+    socket.on('call:phrase', (p) => emit('call:phrase', p));
+    socket.on('call:interim', (p) => emit('call:interim', p));
+    return () => { socket.disconnect(); stopRingtone(); };
+  }, [loadConversations, onLogout, showToast, user.language]);
+
   useEffect(() => { loadConversations(); }, [user.language, loadConversations]);
 
   const subscribe = useCallback((fn) => {
@@ -41,12 +85,46 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
     return () => listeners.current.delete(fn);
   }, []);
 
+  const startCall = (conversationId) => {
+    unlockAudio();
+    socketRef.current.timeout(10000).emit('call:start', { conversationId }, (err, res) => {
+      if (err || !res?.ok) return showToast(errorText(user.language, res?.error || 'network'));
+      setCall(res.call);
+      loadConversations();
+    });
+  };
+
+  const acceptCall = () => {
+    const inv = incoming;
+    unlockAudio();
+    stopRingtone();
+    setIncoming(null);
+    socketRef.current.timeout(10000).emit('call:accept', { callId: inv.callId }, (err, res) => {
+      if (err || !res?.ok) return showToast(errorText(user.language, res?.error || 'network'));
+      setCall(res.call);
+      setActiveId(inv.conversation.id);
+    });
+  };
+
+  const declineCall = () => {
+    socketRef.current.emit('call:decline', { callId: incoming.callId });
+    stopRingtone();
+    setIncoming(null);
+  };
+
+  const hangup = () => {
+    if (call) socketRef.current.emit('call:leave', { callId: call.callId });
+    setCall(null);
+    loadConversations();
+  };
+
   const openConversation = (id) => {
     setActiveId(id);
     setConversations((list) => list.map((c) => (c.id === id ? { ...c, unread: 0 } : c)));
   };
 
   const filtered = conversations.filter((c) => c.name?.toLowerCase().includes(filter.toLowerCase()));
+  const activeSummary = conversations.find((c) => c.id === activeId);
 
   return (
     <div className={`chat-app ${activeId ? 'has-active' : ''}`}>
@@ -66,9 +144,12 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
         <ul className="conv-list">
           {filtered.length === 0 && <li className="empty muted">{s.noChats}</li>}
           {filtered.map((c) => (
-            <li key={c.id}>
+            <li key={c.id} className="conv-row">
               <button className={`conv ${c.id === activeId ? 'active' : ''}`} onClick={() => openConversation(c.id)}>
-                <Avatar name={c.name} group={c.type === 'group'} />
+                <span className="avatar-wrap">
+                  <Avatar name={c.name} group={c.type === 'group'} />
+                  {c.online && <span className="dot" />}
+                </span>
                 <div className="conv-body">
                   <div className="conv-top">
                     <span className="conv-name">
@@ -76,16 +157,15 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
                       {c.other && <span className="flag small">{langInfo(c.other.language).flag}</span>}
                       {c.type === 'group' && <span className="muted small"> · {c.memberCount}</span>}
                     </span>
-                    {c.lastMessage && <span className="conv-time">{shortTime(c.lastMessage.createdAt, s)}</span>}
                   </div>
                   <div className="conv-bottom">
-                    <span className="conv-last">
-                      {c.lastMessage ? `${c.lastMessage.senderId === user.id ? `${s.you}: ` : ''}${c.lastMessage.text}` : ''}
+                    <span className={`conv-last ${c.activeCall ? 'live' : ''}`}>
+                      {c.activeCall ? `📞 ${s.inCall}` : c.type === 'direct' ? (c.online ? s.online : s.offlineUser) : s.group}
                     </span>
-                    {c.unread > 0 && c.id !== activeId && <span className="badge">{c.unread}</span>}
                   </div>
                 </div>
               </button>
+              <button className="quick-call" onClick={() => startCall(c.id)} disabled={Boolean(call)} title={c.activeCall ? s.joinCall : s.call} aria-label={s.call}>📞</button>
             </li>
           ))}
         </ul>
@@ -93,12 +173,13 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
 
       <main className="main">
         {activeId ? (
-          <ChatView
+          <ContactView
             key={`${activeId}:${user.language}`}
             conversationId={activeId}
+            summary={activeSummary}
             user={user}
-            socket={socketRef.current}
-            subscribe={subscribe}
+            inCall={Boolean(call)}
+            onCall={startCall}
             onBack={() => setActiveId(null)}
             onLeft={() => { setActiveId(null); loadConversations(); }}
           />
@@ -109,6 +190,10 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
           </div>
         )}
       </main>
+
+      {call && <CallScreen call={call} user={user} socket={socketRef.current} subscribe={subscribe} onHangup={hangup} />}
+      {incoming && !call && <IncomingCall invite={incoming} lang={user.language} onAccept={acceptCall} onDecline={declineCall} />}
+      {toast && <div className="toast">{toast}</div>}
 
       {modal === 'new' && (
         <NewChatModal
@@ -122,13 +207,4 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
       )}
     </div>
   );
-}
-
-function shortTime(iso, s) {
-  const d = new Date(iso);
-  const now = new Date();
-  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const y = new Date(now); y.setDate(now.getDate() - 1);
-  if (d.toDateString() === y.toDateString()) return s.yesterday;
-  return d.toLocaleDateString([], { day: '2-digit', month: '2-digit' });
 }

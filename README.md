@@ -1,21 +1,48 @@
 # Voicely
 
-**O'z tilingizda yozing. Do'stingiz o'z tilida o'qiydi.**
+**O'z tilingizda gapiring. Suhbatdoshingiz o'z tilida eshitadi.**
 
-Voicely: avtomatik tarjima qiluvchi messenjer platformasi. Har bir foydalanuvchi o'z tilini tanlaydi va barcha xabarlarni shu tilda ko'radi.
+Voicely: jonli tarjima qiluvchi qo'ng'iroqlar platformasi. Masalan, o'zbek va ingliz suhbatlashmoqda: o'zbek o'zbekcha gapiradi, ingliz uni inglizcha ovozda eshitadi. Ingliz inglizcha javob beradi, o'zbek uni o'zbekcha ovozda eshitadi.
 
 ![Voicely](docs/auth.png)
 
-## Imkoniyatlar (MVP)
+## Qanday ishlaydi
 
-- 🌐 **4 til:** o'zbek, rus, ingliz, turk. Interfeys ham, tarjima ham shu tillarda.
-- ✉️ **Email orqali ro'yxatdan o'tish** va 6 xonali tasdiqlash kodi
-- 👤 **Ikki kishilik suhbat:** email orqali topish yoki shaxsiy taklif havolasi
-- 👥 **Guruh suhbati:** taklif havolasi orqali qo'shilish (7 kun amal qiladi)
-- ⚡ **Real vaqt:** xabarlar darhol yetib boradi, "yozmoqda…" ko'rsatkichi
-- 🔁 Har bir xabarda **asl matnni ko'rish** tugmasi
-- 🎤 **Ovoz bilan yozish** va 🔊 **xabarni o'qib berish** (brauzer imkoniyatlari orqali, bepul)
-- 📱 Telefonda ham, kompyuterda ham qulay; qorong'i rejim
+```
+Gapiruvchi (o'zbekcha)  →  brauzer nutqni matnga aylantiradi
+                        →  server tarjima qiladi (har bir tinglovchi tiliga)
+                        →  tinglovchi o'z tilida ovozni eshitadi (neyron ovoz)
+```
+
+Har bir jumla gapirib bo'lingach (qisqa pauzadan keyin) taxminan 1–2 soniyada yetib boradi. Ekranda ham matn ko'rinadi.
+
+## Imkoniyatlar
+
+- 📞 **Ikki kishilik qo'ng'iroq:** chaqirish, qabul qilish, rad etish, tugatish
+- 👥 **Guruh qo'ng'irog'i:** taklif havolasi orqali guruhga qo'shilish; har kim hammani o'z tilida eshitadi
+- 🌐 **4 til:** o'zbek, rus, ingliz, turk (interfeys ham)
+- 🗣️ **Neyron ovozlar**, o'zbekcha bilan birga (Madina / Sardor), ayol yoki erkak ovozini tanlash mumkin
+- 🎧 **Quloqchin rejimi:** quloqchinsiz tarjima eshitilayotganda mikrofon to'xtab turadi (aks-sado bo'lmasligi uchun)
+- 📝 Suhbat matni qo'ng'iroq paytida ham, keyin ham saqlanadi
+- ✉️ Email orqali ro'yxatdan o'tish va tasdiqlash kodi
+- 🟢 Kim onlayn ekanini ko'rsatish
+
+## Muhim: brauzer talablari
+
+- **Gapirish uchun Google Chrome yoki Microsoft Edge kerak** (kompyuter yoki Android). Nutqni tanish brauzerning o'zida bepul ishlaydi.
+- iPhone'da (Safari) va Firefox'da hozircha faqat eshitish mumkin. Kelajakda serverda nutqni tanish (Azure) qo'shilsa, hamma joyda ishlaydi.
+- Qo'ng'iroq qabul qilish uchun suhbatdosh saytni ochib turgan bo'lishi kerak.
+- Sayt **https** orqali ochilishi kerak (Render buni o'zi beradi), aks holda mikrofon ishlamaydi.
+
+## Ovoz (TTS) sozlamalari
+
+| Variant | Narxi | Izoh |
+|---|---|---|
+| Microsoft Edge ovozlari (standart) | Bepul, kalitsiz | Avtomatik ishlaydi. Norasmiy xizmat, Microsoft istalgan payt cheklashi mumkin |
+| **Azure AI Speech** (tavsiya) | Oyiga 500 000 belgigacha bepul | Ishonchli. `AZURE_SPEECH_KEY` va `AZURE_SPEECH_REGION` ni kiriting |
+| Brauzer ovozi (zaxira) | Bepul | Yuqoridagilar ishlamasa. Ko'p qurilmalarda o'zbek ovozi yo'q, shuning uchun turkcha ovoz o'qiydi |
+
+Azure kalitini olish: https://portal.azure.com → "Speech service" yarating (Free F0 tarifi) → **Keys and Endpoint** bo'limidan kalit va regionni Render → Environment ga qo'shing.
 
 ## Texnologiyalar
 
@@ -24,7 +51,9 @@ Voicely: avtomatik tarjima qiluvchi messenjer platformasi. Har bir foydalanuvchi
 | Frontend | React + Vite |
 | Backend | Node.js, Express, Socket.IO |
 | Ma'lumotlar bazasi | PostgreSQL |
+| Nutqni tanish | Brauzerning Web Speech API (Chrome, Edge) |
 | Tarjima | Google Translate (API kaliti bilan yoki bepul endpoint), zaxira sifatida MyMemory |
+| Ovoz | Azure AI Speech yoki Microsoft Edge neyron ovozlari, zaxira sifatida brauzer ovozi |
 | Email | SMTP (Gmail yoki Brevo) |
 
 ## Kompyuterda ishga tushirish
@@ -86,21 +115,23 @@ Repoda `Dockerfile` bor, shuning uchun Koyeb'da ham ishlaydi: **Create Web Servi
 server/
   index.js       API yo'llari va Socket.IO
   auth.js        ro'yxatdan o'tish, kirish, email kodi
-  chat.js        suhbatlar, xabarlar, taklif havolalari
+  calls.js       jonli qo'ng'iroqlar: chaqirish, qabul, tarjima va yetkazish
+  tts.js         matnni ovozga aylantirish (Azure, Edge)
+  chat.js        kontaktlar, guruhlar, suhbat matni, taklif havolalari
   translate.js   tarjima provayderlari va zaxira
   mail.js        email yuborish
   db.js          PostgreSQL va jadval sxemasi
   test/          avtomatik testlar
 client/src/
-  components/    ekranlar (kirish, chat, taklif, sozlamalar)
+  components/    ekranlar (kirish, kontaktlar, qo'ng'iroq, taklif, sozlamalar)
   i18n.js        interfeys matnlari 4 tilda
-  voice.js       ovoz bilan yozish va o'qib berish
+  voice.js       nutqni tanish, tarjimani ovozda o'qish, qo'ng'iroq ohangi
 ```
 
 ## Keyingi bosqichlar
 
-1. Ovozli xabarlar (yozib yuborish → matnga aylantirish → tarjima → o'qib berish), fayllar Cloudflare R2'da
-2. Rasm va fayl yuborish
-3. 1-ga-1 ovozli qo'ng'iroq jonli tarjima subtitrlari bilan (LiveKit)
+1. Serverda nutqni tanish (Azure Speech) — iPhone va Firefox'da ham gapirish uchun
+2. Suhbatdoshning asl ovozini ham past ovozda eshittirish (WebRTC)
+3. Saytni yopib qo'ysa ham qo'ng'iroq kelishi uchun push-bildirishnomalar
 4. Mobil ilova (React Native / Expo)
 5. Obuna va to'lovlar (Click, Payme)

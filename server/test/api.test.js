@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { io as ioClient } from 'socket.io-client';
 
 process.env.TRANSLATE_PROVIDER = 'mock';
+process.env.TTS_PROVIDER = 'browser';
 process.env.PORT = process.env.TEST_PORT || '3456';
 delete process.env.SMTP_HOST;
 
@@ -131,4 +132,87 @@ test('language change re-translates history; auth required', async () => {
   assert.equal(bad.status, 400);
   const anon = await call('/api/conversations');
   assert.equal(anon.status, 401);
+});
+
+function connect(u) {
+  return new Promise((resolve, reject) => {
+    const s = ioClient(base, { auth: { token: users[u].token }, transports: ['websocket'] });
+    s.on('connect', () => resolve(s));
+    s.on('connect_error', reject);
+  });
+}
+const once = (s, ev) => new Promise((r) => s.once(ev, r));
+
+test('translated voice call: ring, accept, phrases in each language, hang up', async () => {
+  const conv = await call('/api/conversations/direct', { method: 'POST', token: users.ali.token, body: { email: users.john.email } });
+  const ali = await connect('ali');
+  const offline = await ali.timeout(5000).emitWithAck('call:start', { conversationId: conv.data.id });
+  assert.equal(offline.error, 'nobody_online');
+
+  const john = await connect('john');
+  const ringing = once(john, 'call:incoming');
+  const start = await ali.timeout(5000).emitWithAck('call:start', { conversationId: conv.data.id });
+  assert.equal(start.ok, true, JSON.stringify(start));
+  const invite = await ringing;
+  assert.equal(invite.from.name, 'ali');
+
+  const list = await call('/api/conversations', { token: users.john.token });
+  assert.ok(list.data.find((c) => c.id === conv.data.id).activeCall);
+
+  const connected = once(ali, 'call:state');
+  const acc = await john.timeout(5000).emitWithAck('call:accept', { callId: invite.callId });
+  assert.equal(acc.call.participants.length, 2);
+  assert.equal((await connected).participants.length, 2);
+
+  const johnHears = once(john, 'call:phrase');
+  const aliOwn = once(ali, 'call:phrase');
+  await ali.timeout(5000).emitWithAck('call:phrase', { callId: invite.callId, text: 'Qalaysan' });
+  const heard = await johnHears;
+  assert.equal(heard.text, '[en] Qalaysan');
+  assert.equal(heard.lang, 'en');
+  assert.equal(heard.voice, 'female');
+  assert.equal((await aliOwn).mine, true);
+
+  const aliHears = once(ali, 'call:phrase');
+  await john.timeout(5000).emitWithAck('call:phrase', { callId: invite.callId, text: 'I am fine' });
+  assert.equal((await aliHears).text, '[uz] I am fine');
+
+  const outsider = await connect('olga');
+  const denied = await outsider.timeout(5000).emitWithAck('call:phrase', { callId: invite.callId, text: 'hi' });
+  assert.equal(denied.ok, false);
+
+  const ended = once(john, 'call:ended');
+  await ali.timeout(5000).emitWithAck('call:leave', { callId: invite.callId });
+  assert.equal((await ended).reason, 'hangup');
+
+  const tts = await fetch(`${base}/api/tts?lang=uz&text=salom`, { headers: { Authorization: `Bearer ${users.ali.token}` } });
+  assert.equal(tts.status, 503);
+  [ali, john, outsider].forEach((s) => s.disconnect());
+});
+
+test('group call: everyone hears each phrase in their own language', async () => {
+  const list = await call('/api/conversations', { token: users.ali.token });
+  const group = list.data.find((c) => c.type === 'group');
+  const [ali, olga, john] = await Promise.all(['ali', 'olga', 'john'].map(connect));
+  const rings = [once(olga, 'call:incoming'), once(john, 'call:incoming')];
+  const start = await ali.timeout(5000).emitWithAck('call:start', { conversationId: group.id });
+  assert.equal(start.ok, true, JSON.stringify(start));
+  const [inv] = await Promise.all(rings);
+  await olga.timeout(5000).emitWithAck('call:accept', { callId: inv.callId });
+  const acc = await john.timeout(5000).emitWithAck('call:accept', { callId: inv.callId });
+  assert.equal(acc.call.participants.length, 3);
+
+  const heard = [once(ali, 'call:phrase'), once(john, 'call:phrase')];
+  await olga.timeout(5000).emitWithAck('call:phrase', { callId: inv.callId, text: 'Privet' });
+  const [a, j] = await Promise.all(heard);
+  assert.equal(a.text, '[uz] Privet');
+  assert.equal(j.text, '[en] Privet');
+
+  const state = once(ali, 'call:state');
+  await john.timeout(5000).emitWithAck('call:leave', { callId: inv.callId });
+  assert.equal((await state).participants.length, 2);
+  const ended = once(ali, 'call:ended');
+  await olga.timeout(5000).emitWithAck('call:leave', { callId: inv.callId });
+  await ended;
+  [ali, olga, john].forEach((s) => s.disconnect());
 });
