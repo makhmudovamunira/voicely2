@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { t, langInfo, errorText } from '../i18n.js';
-import { canRecognize, Listener, SpeechQueue } from '../voice.js';
+import { canRecognize, Listener, MicStreamer, SpeechQueue } from '../voice.js';
 import { resolvePhrase } from '../translate.js';
 import { Avatar } from './GroupInfoModal.jsx';
 
-export default function CallScreen({ call, user, socket, subscribe, onHangup }) {
+export default function CallScreen({ call, user, socket, subscribe, onHangup, serverStt = false }) {
   const s = t(user.language);
   const [muted, setMuted] = useState(false);
   const [voiceOn, setVoiceOn] = useState(true);
@@ -14,7 +14,10 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
   const [interims, setInterims] = useState({});
   const [lines, setLines] = useState([]);
   const [speakingId, setSpeakingId] = useState(null);
-  const [error, setError] = useState(canRecognize ? '' : s.needChrome);
+  // 'server': stream the mic to the server (Azure, every browser); 'browser': Chrome/Edge recognition.
+  const [mode, setMode] = useState(serverStt ? 'server' : 'browser');
+  const [error, setError] = useState(serverStt || canRecognize ? '' : s.needChrome);
+  const [connectedAt, setConnectedAt] = useState(null);
   const [now, setNow] = useState(Date.now());
   const listener = useRef(null);
   const queue = useRef(null);
@@ -26,33 +29,49 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
   const others = call.participants.filter((p) => p.id !== user.id);
 
   useEffect(() => { headphonesRef.current = headphones; }, [headphones]);
+  const connectedRef = useRef(false);
+  const mutedRef = useRef(false);
+  useEffect(() => { connectedRef.current = connected; mutedRef.current = muted; }, [connected, muted]);
 
-  // Microphone → text → server
+  // The timer starts when the call is answered, measured on this device's own clock.
   useEffect(() => {
-    const l = new Listener(user.language, {
-      onInterim: (text) => {
-        setMyInterim(text);
-        const ts = Date.now();
-        if (text && ts - lastInterimSent.current > 350) {
-          lastInterimSent.current = ts;
-          socket.emit('call:interim', { callId: call.callId, text });
-        }
-      },
-      onPhrase: (text) => {
-        setMyInterim('');
-        socket.emit('call:phrase', { callId: call.callId, text });
-      },
-      onError: () => setError(s.micBlocked),
-      onState: setMicState,
-    });
+    if (connected && !connectedAt) setConnectedAt(Date.now());
+  }, [connected, connectedAt]);
+
+  // Microphone → (text) → server
+  useEffect(() => {
+    const onState = setMicState;
+    const l = mode === 'server'
+      ? new MicStreamer({
+        onChunk: (chunk) => socket.emit('call:audio', { callId: call.callId, chunk }),
+        onError: () => setError(s.micBlocked),
+        onState,
+      })
+      : new Listener(user.language, {
+        onInterim: (text) => {
+          setMyInterim(text);
+          const ts = Date.now();
+          if (text && ts - lastInterimSent.current > 350) {
+            lastInterimSent.current = ts;
+            socket.emit('call:interim', { callId: call.callId, text });
+          }
+        },
+        onPhrase: (text) => {
+          setMyInterim('');
+          socket.emit('call:phrase', { callId: call.callId, text });
+        },
+        onError: () => setError(s.micBlocked),
+        onState,
+      });
     listener.current = l;
     const q = new SpeechQueue({
       onStart: () => { if (!headphonesRef.current) l.pause(); },
       onIdle: () => { l.resume(); setSpeakingId(null); },
     });
     queue.current = q;
+    if (connectedRef.current && !mutedRef.current) l.start();
     return () => { l.destroy(); q.clear(); };
-  }, [call.callId, user.language, socket]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [call.callId, user.language, socket, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only listen once someone else is on the call, and not while muted.
   // These also re-run when the listener and queue are re-created (language change mid-call),
@@ -69,6 +88,10 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
   // Phrases from the others → speak them in my language
   useEffect(() => subscribe((type, payload) => {
     if (payload?.callId !== call.callId) return;
+    if (type === 'call:stt-error') {
+      if (canRecognize) setMode('browser'); else setError(s.micBlocked);
+      return;
+    }
     if (type === 'call:phrase') {
       if (!payload.mine) setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
       if (payload.mine || !payload.translationFailed) {
@@ -109,7 +132,7 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
   };
 
   const title = call.type === 'group' ? call.name : others[0]?.name || call.name || '';
-  const elapsed = call.connectedAt ? formatDuration(now - new Date(call.connectedAt).getTime()) : null;
+  const elapsed = connectedAt ? formatDuration(now - connectedAt) : null;
   const liveOthers = Object.entries(interims).filter(([, text]) => text);
 
   return (

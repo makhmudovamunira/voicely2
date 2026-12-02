@@ -13,6 +13,7 @@ import * as auth from './auth.js';
 import * as chat from './chat.js';
 import { setupCalls, activeCallFor, userChanged } from './calls.js';
 import { synthesize, ttsAvailable, diagnoseTts } from './tts.js';
+import { serverSttAvailable } from './stt.js';
 import { diagnose as diagnoseTranslate, providerStatus } from './translate.js';
 
 const { HttpError, requireAuth, publicUser } = auth;
@@ -45,7 +46,7 @@ const idParam = (v) => {
 
 // ---------- Public ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
-app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled, serverVoice: ttsAvailable() }));
+app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled, serverVoice: ttsAvailable(), serverStt: serverSttAvailable() }));
 
 // Shows which translation and voice services work from this server (no secrets).
 const diagLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5 });
@@ -58,6 +59,7 @@ app.get('/api/diag', diagLimiter, wrap(async () => ({
     googleTranslate: Boolean(config.translate.googleApiKey),
     azureTranslator: Boolean(config.translate.azureKey),
     azureSpeech: Boolean(config.tts.azureKey),
+    serverSpeechRecognition: serverSttAvailable(),
   },
 })));
 

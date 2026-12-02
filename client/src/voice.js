@@ -1,5 +1,6 @@
 import { getToken } from './api.js';
 import { langInfo } from './i18n.js';
+import { cleanPhrase } from './phrase-filter.js';
 
 const Recognition = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
 
@@ -47,7 +48,12 @@ export class Listener {
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         const text = r[0].transcript.trim();
-        if (r.isFinal) { if (text) this.cb.onPhrase?.(text); } else interim += `${text} `;
+        if (r.isFinal) {
+          const clean = cleanPhrase(text);
+          // Drop noise: stray numbers/symbols, and very unsure results when the browser reports confidence.
+          const unsure = typeof r[0].confidence === 'number' && r[0].confidence > 0 && r[0].confidence < 0.35;
+          if (clean && !unsure) this.cb.onPhrase?.(clean);
+        } else if (cleanPhrase(text)) interim += `${text} `;
       }
       this.cb.onInterim?.(interim.trim());
     };
@@ -77,6 +83,66 @@ export class Listener {
     clearTimeout(this.restartTimer);
     if (rec) { rec.onresult = null; try { rec.abort(); } catch { /* ignore */ } }
     this.cb.onInterim?.('');
+  }
+}
+
+/**
+ * Streams the microphone to the server as 16 kHz PCM for server-side
+ * recognition (Azure). Same start/stop/pause/resume API as Listener.
+ */
+export class MicStreamer {
+  constructor({ onChunk, onError, onState }) {
+    this.cb = { onChunk, onError, onState };
+    this.wanted = false;
+    this.paused = false;
+    this.ctx = null;
+    this.stream = null;
+    this.opening = null;
+  }
+
+  start() { this.wanted = true; this._sync(); }
+  stop() { this.wanted = false; this._sync(); }
+  pause() { this.paused = true; this._sync(); }
+  resume() { this.paused = false; this._sync(); }
+
+  destroy() {
+    this.wanted = false;
+    this.stream?.getTracks().forEach((t) => t.stop());
+    this.ctx?.close().catch(() => {});
+    this.stream = null;
+    this.ctx = null;
+  }
+
+  get sending() { return this.wanted && !this.paused; }
+
+  _sync() {
+    if (this.wanted && !this.ctx && !this.opening) this.opening = this._open().finally(() => { this.opening = null; });
+    this.cb.onState?.(this.sending ? 'listening' : this.paused && this.wanted ? 'paused' : 'off');
+  }
+
+  async _open() {
+    try {
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new Ctx();
+      await this.ctx.audioWorklet.addModule('/pcm-worklet.js');
+      const src = this.ctx.createMediaStreamSource(this.stream);
+      const node = new AudioWorkletNode(this.ctx, 'pcm-worklet');
+      node.port.onmessage = (e) => { if (this.sending) this.cb.onChunk?.(e.data); };
+      src.connect(node);
+      // The worklet must be pulled by the graph; route it to a muted output.
+      const mute = this.ctx.createGain();
+      mute.gain.value = 0;
+      node.connect(mute).connect(this.ctx.destination);
+      if (this.ctx.state === 'suspended') await this.ctx.resume();
+      if (!this.wanted) this.destroy();
+    } catch (err) {
+      this.wanted = false;
+      this.cb.onError?.(err?.name === 'NotAllowedError' ? 'not-allowed' : 'mic-error');
+      this.cb.onState?.('off');
+    }
   }
 }
 
@@ -167,8 +233,24 @@ async function speakWithServer(text, lang, voice) {
   }
 }
 
-/** Speak one phrase; resolves when it has finished playing. */
-export async function speakPhrase(text, lang, voice = 'female') {
+function playBlob(blob) {
+  const src = URL.createObjectURL(blob);
+  return new Promise((resolve, reject) => {
+    audioEl.onended = resolve;
+    audioEl.onerror = () => reject(new Error('audio error'));
+    audioEl.src = src;
+    audioEl.play().catch(reject);
+  }).finally(() => URL.revokeObjectURL(src));
+}
+
+/** Speak one phrase; resolves when it has finished playing. `audio` is MP3 sent by the server, if any. */
+export async function speakPhrase(text, lang, voice = 'female', audio = null) {
+  if (audio && audioEl) {
+    try {
+      await playBlob(new Blob([audio], { type: 'audio/mpeg' }));
+      return;
+    } catch { /* fall through to the other ways */ }
+  }
   if (audioEl && (serverVoice || Date.now() > serverVoiceRetryAt)) {
     try {
       await speakWithServer(text, lang, voice);
@@ -196,9 +278,9 @@ export class SpeechQueue {
     this.cb = { onStart, onIdle };
   }
 
-  push(text, lang, voice) {
+  push(text, lang, voice, audio = null) {
     if (!this.enabled) return;
-    this.items.push({ text, lang, voice });
+    this.items.push({ text, lang, voice, audio });
     this._next();
   }
 
@@ -215,7 +297,7 @@ export class SpeechQueue {
     if (!item) { this.cb.onIdle?.(); return; }
     this.busy = true;
     this.cb.onStart?.();
-    try { await speakPhrase(item.text, item.lang, item.voice); } catch { /* keep going */ }
+    try { await speakPhrase(item.text, item.lang, item.voice, item.audio); } catch { /* keep going */ }
     this.busy = false;
     this._next();
   }

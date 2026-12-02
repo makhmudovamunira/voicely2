@@ -2,6 +2,9 @@ import crypto from 'node:crypto';
 import { query } from './db.js';
 import * as chat from './chat.js';
 import { HttpError } from './auth.js';
+import { synthesize, ttsAvailable } from './tts.js';
+import { createRecognizer, serverSttAvailable } from './stt.js';
+import { cleanPhrase, makeDeduper } from './phrase-filter.js';
 
 // Live calls are kept in memory (one server instance). Each phrase a speaker
 // says is recognised to text in their browser, sent here, translated into every
@@ -9,6 +12,16 @@ import { HttpError } from './auth.js';
 
 const RING_TIMEOUT_MS = 45_000;
 const MAX_PHRASE = 1000;
+const TTS_WAIT_MS = 5000;
+const isDuplicate = makeDeduper();
+
+function withTimeout(promise, ms) {
+  return Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(null), ms))]);
+}
+
+function closeRecognizer(p) {
+  if (p?.recognizer) { p.recognizer.close(); p.recognizer = null; }
+}
 
 const calls = new Map(); // callId -> call
 const activeByConversation = new Map(); // conversationId -> callId
@@ -63,7 +76,8 @@ export function setupCalls(io) {
     clearTimeout(call.ringTimer);
     calls.delete(call.id);
     activeByConversation.delete(call.conversationId);
-    for (const userId of call.participants.keys()) {
+    for (const [userId, p] of call.participants) {
+      closeRecognizer(p);
       if (callOfUser.get(userId) === call.id) callOfUser.delete(userId);
     }
     const ids = await chat.memberIds(call.conversationId).catch(() => []);
@@ -74,6 +88,7 @@ export function setupCalls(io) {
   async function leave(call, userId, reason = 'left') {
     if (!call || !call.participants.has(userId)) return;
     const p = call.participants.get(userId);
+    closeRecognizer(p);
     call.participants.delete(userId);
     if (callOfUser.get(userId) === call.id) callOfUser.delete(userId);
     io.sockets.sockets.get(p.socketId)?.leave(room(call));
@@ -188,24 +203,77 @@ export function setupCalls(io) {
     },
 
     /** A finished phrase: translate it for every participant and deliver it. */
+    /** A finished phrase recognised in the browser. */
     async 'call:phrase'(_socket, user, { callId, text }) {
       const call = getCall(callId, Number(user.id), { participant: true });
-      const phrase = String(text || '').trim().slice(0, MAX_PHRASE);
-      if (!phrase) return {};
-      const payloads = await chat.sendMessage(user, call.conversationId, phrase, 'speech');
-      for (const [userId, p] of call.participants) {
-        const message = payloads.get(userId);
-        if (!message) continue;
-        io.sockets.sockets.get(p.socketId)?.emit('call:phrase', {
-          ...message, callId: call.id, voice: user.voice || 'female', mine: userId === Number(user.id),
-        });
-      }
+      await deliverPhrase(call, user, text);
       return {};
     },
   };
 
+  /**
+   * The "agent": a finished phrase is translated into every listener's language,
+   * turned into speech on the server, and sent to each listener as text + audio
+   * in one message, so their phone can play it at once.
+   */
+  async function deliverPhrase(call, user, rawText) {
+    const phrase = cleanPhrase(String(rawText || '').slice(0, MAX_PHRASE));
+    if (!phrase || isDuplicate(user.id, phrase)) return;
+    const payloads = await chat.sendMessage(user, call.conversationId, phrase, 'speech');
+    const voice = user.voice || 'female';
+    const audioByLang = new Map();
+    if (ttsAvailable()) {
+      const langs = new Set();
+      for (const [userId] of call.participants) {
+        const m = payloads.get(userId);
+        if (m && userId !== Number(user.id) && !m.translationFailed) langs.add(m.lang);
+      }
+      await Promise.all([...langs].map(async (lang) => {
+        const sample = [...payloads.values()].find((m) => m.lang === lang);
+        audioByLang.set(lang, await withTimeout(synthesize(sample.text, lang, voice).catch(() => null), TTS_WAIT_MS));
+      }));
+    }
+    for (const [userId, p] of call.participants) {
+      const message = payloads.get(userId);
+      if (!message) continue;
+      const mine = userId === Number(user.id);
+      io.sockets.sockets.get(p.socketId)?.emit('call:phrase', {
+        ...message, callId: call.id, voice, mine, audio: mine ? undefined : audioByLang.get(message.lang) || undefined,
+      });
+    }
+  }
+
+  /** Raw microphone audio for server-side recognition (Azure). */
+  function onAudio(socket, { callId, chunk } = {}) {
+    if (!serverSttAvailable() || !chunk) return;
+    if (process.env.DEBUG_AUDIO) console.log('[audio] chunk', socket.data.userId, chunk.length ?? chunk.byteLength);
+    const userId = socket.data.userId;
+    const call = calls.get(String(callId));
+    const p = call?.participants.get(userId);
+    if (!p || p.socketId !== socket.id || p.muted || (p.sttFailedUntil || 0) > Date.now()) return;
+    if (p.recognizer && p.recognizer.lang !== p.user.language) closeRecognizer(p);
+    if (!p.recognizer) {
+      const speaker = p.user;
+      p.recognizer = createRecognizer(speaker.language, {
+        onInterim: (text) => socket.to(room(call)).emit('call:interim', { callId: call.id, userId, text: text.slice(0, 300) }),
+        onPhrase: (text) => {
+          socket.emit('call:interim-self', { callId: call.id, text: '' });
+          deliverPhrase(call, { ...speaker, id: userId }, text).catch((err) => console.error('[calls] phrase', err));
+        },
+        onError: (msg) => {
+          console.warn('[stt]', msg);
+          socket.emit('call:stt-error', { callId: call.id });
+          p.sttFailedUntil = Date.now() + 60_000;
+          closeRecognizer(p);
+        },
+      });
+    }
+    p.recognizer.write(chunk);
+  }
+
   io.on('connection', (socket) => {
     const userId = socket.data.userId;
+    socket.on('call:audio', (payload) => { try { onAudio(socket, payload); } catch (err) { console.error('[calls] audio', err); } });
     for (const [event, handler] of Object.entries(handlers)) {
       socket.on(event, async (payload = {}, ack) => {
         try {

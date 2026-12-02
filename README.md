@@ -16,6 +16,12 @@ Gapiruvchi (o'zbekcha)  →  brauzer nutqni matnga aylantiradi
 
 Har bir jumla gapirib bo'lingach (qisqa pauzadan keyin) taxminan 1–2 soniyada yetib boradi. Ekranda ham matn ko'rinadi.
 
+**Ikki rejim:**
+- **Azure kaliti bilan (eng yaxshi):** mikrofon ovozi jonli oqim bo'lib serverga boradi, Azure AI Speech uni matnga aylantiradi (o'zbekcha aniqroq, iPhone va barcha brauzerlarda ishlaydi), tarjima qilinadi, server tayyor ovozni tinglovchiga matn bilan birga yuboradi.
+- **Kalitsiz:** nutqni brauzer taniydi (faqat Chrome/Edge), qolgani xuddi shunday.
+
+Shovqindan chiqqan begona sonlar va belgilar ("1", "2 3") suhbatga yozilmaydi va o'qilmaydi.
+
 ## Imkoniyatlar
 
 - 📞 **Ikki kishilik qo'ng'iroq:** chaqirish, qabul qilish, rad etish, tugatish

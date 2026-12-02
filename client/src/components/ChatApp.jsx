@@ -19,6 +19,7 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
   const [call, setCall] = useState(null);
   const [incoming, setIncoming] = useState(null);
   const [toast, setToast] = useState('');
+  const [serverStt, setServerStt] = useState(false);
   const socketRef = useRef(null);
   const listeners = useRef(new Set());
   const callRef = useRef(null);
@@ -40,7 +41,7 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
   }, []);
 
   useEffect(() => {
-    api('/config').then((c) => setServerVoice(Boolean(c.serverVoice))).catch(() => {});
+    api('/config').then((c) => { setServerVoice(Boolean(c.serverVoice)); setServerStt(Boolean(c.serverStt)); }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -79,6 +80,7 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
     });
     socket.on('call:phrase', (p) => emit('call:phrase', p));
     socket.on('call:interim', (p) => emit('call:interim', p));
+    socket.on('call:stt-error', (p) => emit('call:stt-error', p));
     return () => { socket.disconnect(); stopRingtone(); };
   }, [loadConversations, onLogout, showToast]);
 
@@ -195,7 +197,7 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
         )}
       </main>
 
-      {call && <CallScreen call={call} user={user} socket={socketRef.current} subscribe={subscribe} onHangup={hangup} />}
+      {call && <CallScreen call={call} user={user} serverStt={serverStt} socket={socketRef.current} subscribe={subscribe} onHangup={hangup} />}
       {incoming && !call && <IncomingCall invite={incoming} lang={user.language} onAccept={acceptCall} onDecline={declineCall} />}
       {toast && <div className="toast">{toast}</div>}
 

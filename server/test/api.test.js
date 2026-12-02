@@ -173,9 +173,16 @@ test('translated voice call: ring, accept, phrases in each language, hang up', a
   assert.equal(heard.voice, 'female');
   assert.equal((await aliOwn).mine, true);
 
+  // Noise like stray numbers is never delivered.
+  let noiseDelivered = false;
+  const onNoise = (m) => { if (m.original === '1 2 3') noiseDelivered = true; };
+  ali.on('call:phrase', onNoise);
+  await john.timeout(5000).emitWithAck('call:phrase', { callId: invite.callId, text: '1 2 3' });
   const aliHears = once(ali, 'call:phrase');
   await john.timeout(5000).emitWithAck('call:phrase', { callId: invite.callId, text: 'I am fine' });
   assert.equal((await aliHears).text, '[uz] I am fine');
+  assert.equal(noiseDelivered, false);
+  ali.off('call:phrase', onNoise);
 
   const outsider = await connect('olga');
   const denied = await outsider.timeout(5000).emitWithAck('call:phrase', { callId: invite.callId, text: 'hi' });
