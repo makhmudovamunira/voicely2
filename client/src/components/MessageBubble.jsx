@@ -6,7 +6,8 @@ export default function MessageBubble({ message, mine, showSender, lang }) {
   const s = t(lang);
   const [showOriginal, setShowOriginal] = useState(false);
   const text = showOriginal ? message.original : message.text;
-  const speakLang = showOriginal ? message.originalLang : message.lang;
+  // An untranslated message holds the original words: read them in their own language.
+  const speakLang = showOriginal || message.translationFailed ? message.originalLang : message.lang;
   const time = new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
   return (

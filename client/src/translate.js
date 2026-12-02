@@ -34,13 +34,40 @@ async function microsoftFree(text, target, source) {
   return data[0].translations[0].text;
 }
 
+const bare = (s) => String(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+
+/** A "translation" that is just the input again (several words, different languages). */
+export function looksUntranslated(input, output, source, target) {
+  if (!source || source === target) return false;
+  const a = bare(input);
+  return a.split(' ').length >= 2 && a === bare(output);
+}
+
 /** Returns the translated text, or null if no service worked. */
 export async function translateInBrowser(text, target, source) {
   for (const fn of [googleFree, microsoftFree]) {
     try {
       const out = await fn(text, target, source);
-      if (out && out.trim()) return out;
+      if (out && out.trim() && !looksUntranslated(text, out, source, target)) return out;
     } catch { /* try the next one */ }
   }
   return null;
+}
+
+/**
+ * Decide what a listener hears for a phrase from the server.
+ * Returns { line, speak }: `line` is shown in the transcript and `speak` is
+ * { text, lang } to play, or null. Words are only ever spoken with a voice of
+ * the language they are in: if neither the server nor this browser could
+ * translate, the original is shown but not spoken.
+ */
+export async function resolvePhrase(payload, translateFn = translateInBrowser) {
+  if (payload.mine) return { line: payload, speak: null };
+  if (!payload.translationFailed) return { line: payload, speak: { text: payload.text, lang: payload.lang } };
+  const translated = await translateFn(payload.original, payload.lang, payload.originalLang);
+  if (!translated) return { line: { ...payload, text: payload.original, failedTranslation: true }, speak: null };
+  return {
+    line: { ...payload, text: translated, translated: true, translationFailed: false },
+    speak: { text: translated, lang: payload.lang },
+  };
 }

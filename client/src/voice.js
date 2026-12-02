@@ -86,7 +86,11 @@ let serverVoice = true; // turned off for a while if the server has no voice ser
 let serverVoiceRetryAt = 0;
 const audioEl = typeof Audio !== 'undefined' ? new Audio() : null;
 
-export function setServerVoice(enabled) { serverVoice = enabled; }
+/** From /api/config: when the server has no voice service at all, do not keep asking it. */
+export function setServerVoice(enabled) {
+  serverVoice = enabled;
+  serverVoiceRetryAt = enabled ? 0 : Infinity;
+}
 
 function silentWav() {
   const samples = 800; // 0.1 s at 8 kHz, 8-bit mono
@@ -113,8 +117,17 @@ export function unlockAudio() {
   }
 }
 
-function pickVoice(lang) {
-  const voices = window.speechSynthesis.getVoices();
+// Chrome returns an empty voice list until 'voiceschanged' fires, so keep the
+// latest list instead of asking at the moment the first phrase arrives.
+let voiceList = [];
+if (canSpeak) {
+  const loadVoices = () => { voiceList = window.speechSynthesis.getVoices() || []; };
+  loadVoices();
+  window.speechSynthesis.addEventListener?.('voiceschanged', loadVoices);
+}
+
+export function pickVoice(lang) {
+  const voices = voiceList.length ? voiceList : window.speechSynthesis.getVoices() || [];
   const find = (code) => voices.find((v) => v.lang?.toLowerCase().replace('_', '-').startsWith(code));
   // Few devices have an Uzbek voice; a Turkish one reads Uzbek Latin text quite well.
   return find(lang) || (lang === 'uz' ? find('tr') : null) || null;

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { t, langInfo, errorText } from '../i18n.js';
 import { canRecognize, Listener, SpeechQueue } from '../voice.js';
-import { translateInBrowser } from '../translate.js';
+import { resolvePhrase } from '../translate.js';
 import { Avatar } from './GroupInfoModal.jsx';
 
 export default function CallScreen({ call, user, socket, subscribe, onHangup }) {
@@ -55,49 +55,42 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup }) 
   }, [call.callId, user.language, socket]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Only listen once someone else is on the call, and not while muted.
+  // These also re-run when the listener and queue are re-created (language change mid-call),
+  // otherwise the new microphone listener would never start.
   useEffect(() => {
     const l = listener.current;
     if (!l) return;
     if (connected && !muted) l.start(); else l.stop();
-  }, [connected, muted]);
+  }, [connected, muted, call.callId, user.language]);
 
-  useEffect(() => { queue.current?.setEnabled(voiceOn); }, [voiceOn]);
-  useEffect(() => { if (headphones) listener.current?.resume(); }, [headphones]);
+  useEffect(() => { queue.current?.setEnabled(voiceOn); }, [voiceOn, call.callId, user.language]);
+  useEffect(() => { if (headphones) listener.current?.resume(); }, [headphones, call.callId, user.language]);
 
   // Phrases from the others → speak them in my language
   useEffect(() => subscribe((type, payload) => {
     if (payload?.callId !== call.callId) return;
     if (type === 'call:phrase') {
+      if (!payload.mine) setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
       if (payload.mine || !payload.translationFailed) {
         setLines((list) => [...list, payload]);
-        if (!payload.mine) {
-          setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
-          setSpeakingId(payload.sender.id);
-          queue.current?.push(payload.text, payload.lang, payload.voice);
-        }
-        return;
+      } else {
+        // The server could not translate: show the original while this browser tries.
+        setLines((list) => [...list, { ...payload, text: payload.original, pendingTranslation: true }]);
       }
-      // The server could not translate: translate here, and never speak the
-      // untranslated words with a voice of the wrong language.
-      setInterims((m) => ({ ...m, [payload.sender.id]: '' }));
-      const pending = { ...payload, text: payload.original, pendingTranslation: true };
-      setLines((list) => [...list, pending]);
-      translateInBrowser(payload.original, payload.lang, payload.originalLang).then((translated) => {
-        const done = translated
-          ? { ...payload, text: translated, translated: true, translationFailed: false }
-          : { ...payload, text: payload.original, failedTranslation: true };
-        setLines((list) => list.map((m) => (m.id === payload.id ? done : m)));
-        if (translated) {
+      resolvePhrase(payload).then(({ line, speak }) => {
+        if (payload.translationFailed && !payload.mine) {
+          setLines((list) => list.map((m) => (m.id === payload.id ? line : m)));
+          if (!speak) setError(s.translationDown);
+        }
+        if (speak) {
           setSpeakingId(payload.sender.id);
-          queue.current?.push(translated, payload.lang, payload.voice);
-        } else {
-          setError(s.translationDown);
+          queue.current?.push(speak.text, speak.lang, payload.voice);
         }
       });
     } else if (type === 'call:interim') {
       setInterims((m) => ({ ...m, [payload.userId]: payload.text }));
     }
-  }), [call.callId, subscribe]);
+  }), [call.callId, subscribe, s]);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);

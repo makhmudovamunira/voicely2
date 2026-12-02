@@ -24,6 +24,9 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
   const callRef = useRef(null);
   const incomingRef = useRef(null);
 
+  // The socket must survive a language change: reconnecting would drop a live call.
+  const langRef = useRef(user.language);
+  useEffect(() => { langRef.current = user.language; }, [user.language]);
   useEffect(() => { callRef.current = call; }, [call]);
   useEffect(() => { incomingRef.current = incoming; }, [incoming]);
 
@@ -69,14 +72,15 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
       if (incomingRef.current?.callId === callId) { setIncoming(null); stopRingtone(); }
       if (callRef.current?.callId === callId) {
         setCall(null);
-        showToast(t(user.language).ended[reason] || t(user.language).ended.hangup);
+        const ended = t(langRef.current).ended;
+        showToast(ended[reason] || ended.hangup);
       }
       loadConversations();
     });
     socket.on('call:phrase', (p) => emit('call:phrase', p));
     socket.on('call:interim', (p) => emit('call:interim', p));
     return () => { socket.disconnect(); stopRingtone(); };
-  }, [loadConversations, onLogout, showToast, user.language]);
+  }, [loadConversations, onLogout, showToast]);
 
   useEffect(() => { loadConversations(); }, [user.language, loadConversations]);
 
