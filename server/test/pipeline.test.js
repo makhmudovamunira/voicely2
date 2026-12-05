@@ -359,3 +359,48 @@ test('/api/diag reports translation services and the last real results', async (
   assert.equal(typeof d.data.lastTranslations, 'object');
   assert.equal(d.data.keys.azureTranslator, false);
 });
+
+// ---------- Live voice signalling and stray words ----------
+
+test('live voice: WebRTC signals are passed only between participants of the call', async () => {
+  const { sa, sb, callId } = await directCall('ali', 'olga');
+  const got = once(sb, 'call:signal');
+  const ok = await emit(sa, 'call:signal', { callId, to: users.olga.id, data: { type: 'offer', sid: 's1', sdp: 'v=0' } });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  const sig = await got;
+  assert.deepEqual(sig, { callId, from: users.ali.id, data: { type: 'offer', sid: 's1', sdp: 'v=0' } });
+
+  const back = once(sa, 'call:signal');
+  await emit(sb, 'call:signal', { callId, to: users.ali.id, data: { type: 'answer', sid: 's1', sdp: 'v=0' } });
+  assert.equal((await back).data.type, 'answer');
+
+  // Someone outside the call cannot send signals into it, nor to a non-participant.
+  const outsider = await connect('mehmet');
+  const denied = await emit(outsider, 'call:signal', { callId, to: users.ali.id, data: { type: 'offer', sdp: 'x' } });
+  assert.equal(denied.ok, false);
+  const nobody = await emit(sa, 'call:signal', { callId, to: users.mehmet.id, data: { type: 'offer', sdp: 'x' } });
+  assert.equal(nobody.error, 'not_in_call');
+  const huge = await emit(sa, 'call:signal', { callId, to: users.olga.id, data: { sdp: 'x'.repeat(30000) } });
+  assert.equal(huge.error, 'invalid_signal');
+  await emit(sa, 'call:leave', { callId });
+});
+
+test('stray words: noise is not delivered and the speaking caption is cleared; "1" is read as "bir"', async () => {
+  const { sa, sb, callId } = await directCall('ali', 'john');
+  await emit(sa, 'call:interim', { callId, text: 'hmm' });
+  const cleared = once(sb, 'call:interim');
+  const noPhrase = nothing(sb, 'call:phrase', 400);
+  // Wait for the first (non-empty) interim, then expect the clearing one.
+  await emit(sa, 'call:phrase', { callId, text: 'hmm 2 3' });
+  const first = await cleared;
+  const clearing = first.text === '' ? first : await once(sb, 'call:interim');
+  assert.equal(clearing.text, '');
+  await noPhrase;
+
+  const heard = once(sb, 'call:phrase');
+  await emit(sa, 'call:phrase', { callId, text: '1 oz kutib turing' });
+  const p = await heard;
+  assert.equal(p.original, 'bir oz kutib turing');
+  assert.equal(p.text, 'en:bir oz kutib turing');
+  await emit(sa, 'call:leave', { callId });
+});

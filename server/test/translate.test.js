@@ -46,6 +46,9 @@ function fakeFetch(input, options = {}) {
     const [, to] = url.searchParams.get('langpair').split('|');
     // MyMemory's real failure mode: status 200 with the input handed back unchanged.
     if (up.mymemory === 'echo') return Promise.resolve(json({ responseStatus: 200, responseData: { translatedText: q } }));
+    // Answers from someone else's translation memory: unrelated words and numbers.
+    if (up.mymemory === 'memory') return Promise.resolve(json({ responseStatus: 200, responseData: { translatedText: 'Order 2471 shipped on 12 May', match: 0.3 } }));
+    if (up.mymemory === 'numbers') return Promise.resolve(json({ responseStatus: 200, responseData: { translatedText: `${to}: 1 2 ${q}`, match: 0.9 } }));
     return Promise.resolve(json({ responseStatus: 200, responseData: { translatedText: `${to}:${q}` } }));
   }
   return Promise.reject(new Error(`unexpected request to ${url.host}`));
@@ -181,4 +184,16 @@ test('looksUntranslated', () => {
   assert.equal(looksUntranslated('Salom qalaysan', 'Hi, how are you', 'uz', 'en'), false);
   assert.equal(looksUntranslated('Salom qalaysan', 'Salom qalaysan', 'uz', 'uz'), false);
   assert.equal(looksUntranslated('OK', 'OK', 'uz', 'en'), false);
+});
+
+test('MyMemory answers with loosely matching memory text or invented numbers are rejected', async () => {
+  up.microsoft = false;
+  up.gtx = false;
+  for (const mode of ['memory', 'numbers']) {
+    up.mymemory = mode;
+    resetProviderState();
+    const r = await translate('Salom qalaysan', 'en', 'uz', { strict: true });
+    assert.equal(r.ok, false, mode);
+    assert.equal(r.text, 'Salom qalaysan');
+  }
 });

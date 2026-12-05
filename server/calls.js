@@ -202,8 +202,20 @@ export function setupCalls(io) {
       return {};
     },
 
-    /** A finished phrase: translate it for every participant and deliver it. */
-    /** A finished phrase recognised in the browser. */
+    /**
+     * WebRTC signalling for the live voice (offer/answer/ICE), passed between two
+     * participants of the same call. The audio itself goes peer to peer.
+     */
+    async 'call:signal'(_socket, user, { callId, to, data }) {
+      const call = getCall(callId, Number(user.id), { participant: true });
+      const target = call.participants.get(Number(to));
+      if (!target || Number(to) === Number(user.id)) throw new HttpError(404, 'not_in_call');
+      if (!data || typeof data !== 'object' || JSON.stringify(data).length > 20_000) throw new HttpError(400, 'invalid_signal');
+      io.sockets.sockets.get(target.socketId)?.emit('call:signal', { callId: call.id, from: Number(user.id), data });
+      return {};
+    },
+
+    /** A finished phrase recognised in the browser: translate it for every participant and deliver it. */
     async 'call:phrase'(_socket, user, { callId, text }) {
       const call = getCall(callId, Number(user.id), { participant: true });
       await deliverPhrase(call, user, text);
@@ -217,8 +229,15 @@ export function setupCalls(io) {
    * in one message, so their phone can play it at once.
    */
   async function deliverPhrase(call, user, rawText) {
-    const phrase = cleanPhrase(String(rawText || '').slice(0, MAX_PHRASE));
-    if (!phrase || isDuplicate(user.id, phrase)) return;
+    const phrase = cleanPhrase(String(rawText || '').slice(0, MAX_PHRASE), user.language);
+    if (!phrase || isDuplicate(user.id, phrase)) {
+      // Nothing will be delivered: clear the "speaking…" caption the others may still show,
+      // otherwise the dropped noise stays on their screen as stray words.
+      const p = call.participants.get(Number(user.id));
+      const s = p && io.sockets.sockets.get(p.socketId);
+      if (s) s.to(room(call)).emit('call:interim', { callId: call.id, userId: Number(user.id), text: '' });
+      return;
+    }
     const payloads = await chat.sendMessage(user, call.conversationId, phrase, 'speech');
     const voice = user.voice || 'female';
     const audioByLang = new Map();
@@ -257,7 +276,7 @@ export function setupCalls(io) {
       p.recognizer = createRecognizer(speaker.language, {
         onInterim: (text) => socket.to(room(call)).emit('call:interim', { callId: call.id, userId, text: text.slice(0, 300) }),
         onPhrase: (text) => {
-          socket.emit('call:interim-self', { callId: call.id, text: '' });
+          socket.to(room(call)).emit('call:interim', { callId: call.id, userId, text: '' });
           deliverPhrase(call, { ...speaker, id: userId }, text).catch((err) => console.error('[calls] phrase', err));
         },
         onError: (msg) => {

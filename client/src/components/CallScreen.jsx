@@ -2,13 +2,22 @@ import { useEffect, useRef, useState } from 'react';
 import { t, langInfo, errorText } from '../i18n.js';
 import { canRecognize, Listener, MicStreamer, SpeechQueue } from '../voice.js';
 import { resolvePhrase } from '../translate.js';
+import { canLiveVoice, VoiceLink } from '../rtc.js';
 import { Avatar } from './GroupInfoModal.jsx';
 
-export default function CallScreen({ call, user, socket, subscribe, onHangup, serverStt = false }) {
+// A phrase our recogniser heard mostly while the other side's voice was coming
+// out of our loudspeaker is their voice, not ours: do not send it.
+const ECHO_OVERLAP = 0.5;
+
+export default function CallScreen({ call, user, socket, subscribe, onHangup, serverStt = false, iceServers = null, onSignals = null }) {
   const s = t(user.language);
   const [muted, setMuted] = useState(false);
   const [voiceOn, setVoiceOn] = useState(true);
   const [headphones, setHeadphones] = useState(false);
+  const [liveVoice, setLiveVoice] = useState(canLiveVoice);
+  const [liveState, setLiveState] = useState('off');
+  const [notice, setNotice] = useState('');
+  const link = useRef(null);
   const [micState, setMicState] = useState('off');
   const [myInterim, setMyInterim] = useState('');
   const [interims, setInterims] = useState({});
@@ -23,6 +32,7 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup, se
   const queue = useRef(null);
   const headphonesRef = useRef(headphones);
   const lastInterimSent = useRef(0);
+  const interimShown = useRef(false);
   const listRef = useRef(null);
 
   const connected = call.participants.length >= 2 || Boolean(call.connectedAt);
@@ -53,20 +63,37 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup, se
           const ts = Date.now();
           if (text && ts - lastInterimSent.current > 350) {
             lastInterimSent.current = ts;
+            interimShown.current = true;
             socket.emit('call:interim', { callId: call.callId, text });
+          } else if (!text && interimShown.current) {
+            // Clear the caption on the other side too, or dropped noise stays there.
+            interimShown.current = false;
+            socket.emit('call:interim', { callId: call.callId, text: '' });
           }
         },
-        onPhrase: (text) => {
+        onPhrase: (text, timing) => {
           setMyInterim('');
+          const v = link.current;
+          if (timing && v && !headphonesRef.current && v.activity.overlap(timing.startedAt, timing.endedAt) > ECHO_OVERLAP) {
+            if (interimShown.current) { interimShown.current = false; socket.emit('call:interim', { callId: call.callId, text: '' }); }
+            return;
+          }
+          interimShown.current = false;
           socket.emit('call:phrase', { callId: call.callId, text });
         },
-        onError: () => setError(s.micBlocked),
+        onError: (code) => {
+          if (code === 'audio-capture' && link.current?.sending) {
+            // This phone cannot share the microphone: keep the translation, stop sending the live voice.
+            link.current.setSending(false);
+            setNotice(s.micShared);
+          } else if (code !== 'audio-capture') setError(s.micBlocked);
+        },
         onState,
       });
     listener.current = l;
     const q = new SpeechQueue({
-      onStart: () => { if (!headphonesRef.current) l.pause(); },
-      onIdle: () => { l.resume(); setSpeakingId(null); },
+      onStart: () => { link.current?.setDucked(true); if (!headphonesRef.current) l.pause(); },
+      onIdle: () => { link.current?.setDucked(false); l.resume(); setSpeakingId(null); },
     });
     queue.current = q;
     if (connectedRef.current && !mutedRef.current) l.start();
@@ -81,6 +108,22 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup, se
     if (!l) return;
     if (connected && !muted) l.start(); else l.stop();
   }, [connected, muted, call.callId, user.language]);
+
+  // Live voice: the others' real voices, peer to peer, from the moment the call connects.
+  useEffect(() => {
+    if (!connected || !canLiveVoice) return undefined;
+    const v = new VoiceLink({ socket, callId: call.callId, myId: user.id, iceServers, onState: setLiveState });
+    link.current = v;
+    const stop = onSignals ? onSignals(call.callId, (p) => v.handleSignal(p)) : () => {};
+    return () => { stop(); v.destroy(); if (link.current === v) link.current = null; };
+  }, [connected, call.callId, socket, user.id, iceServers, onSignals]);
+
+  const peerKey = call.participants.map((p) => p.id).sort().join(',');
+  useEffect(() => {
+    link.current?.setPeers(call.participants.map((p) => p.id));
+  }, [peerKey, connected]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { link.current?.setMuted(muted); }, [muted, connected]);
+  useEffect(() => { link.current?.setEnabled(liveVoice); }, [liveVoice, connected]);
 
   useEffect(() => { queue.current?.setEnabled(voiceOn); }, [voiceOn, call.callId, user.language]);
   useEffect(() => { if (headphones) listener.current?.resume(); }, [headphones, call.callId, user.language]);
@@ -183,8 +226,11 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup, se
       </div>
 
       {error && <div className="call-error" onClick={() => setError('')}>{error}</div>}
+      {notice && !error && <div className="call-notice small" onClick={() => setNotice('')}>{notice}</div>}
       <div className="mic-state small">
         {muted ? s.micMuted : micState === 'listening' ? `🎙️ ${s.speakNow}` : micState === 'paused' ? `🔊 ${s.listeningPaused}` : ''}
+        {connected && canLiveVoice && liveState === 'connected' && <span className="live-badge"> · 🟢 {s.liveVoiceConnected}</span>}
+        {connected && canLiveVoice && liveState === 'failed' && <span className="live-badge"> · {s.liveVoiceFailed}</span>}
       </div>
       {connected && lines.length === 0 && <p className="muted small center tip">{s.tip}</p>}
 
@@ -195,6 +241,11 @@ export default function CallScreen({ call, user, socket, subscribe, onHangup, se
         <button className={`round-btn ${voiceOn ? '' : 'off'}`} onClick={() => setVoiceOn(!voiceOn)} title={voiceOn ? s.voiceOn : s.voiceOff} aria-label={voiceOn ? s.voiceOn : s.voiceOff}>
           {voiceOn ? '🔊' : '🔈'}
         </button>
+        {canLiveVoice && (
+          <button className={`round-btn ${liveVoice ? 'on' : 'off'}`} onClick={() => setLiveVoice(!liveVoice)} title={s.liveVoiceHint} aria-label={liveVoice ? s.liveVoiceOn : s.liveVoiceOff}>
+            🗣️
+          </button>
+        )}
         <button className={`round-btn ${headphones ? 'on' : ''}`} onClick={() => setHeadphones(!headphones)} title={s.headphonesHint} aria-label={s.headphones}>
           🎧
         </button>

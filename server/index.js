@@ -46,7 +46,7 @@ const idParam = (v) => {
 
 // ---------- Public ----------
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
-app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled, serverVoice: ttsAvailable(), serverStt: serverSttAvailable() }));
+app.get('/api/config', (_req, res) => res.json({ languages: LANGUAGES, emailVerification: mailEnabled, serverVoice: ttsAvailable(), serverStt: serverSttAvailable(), iceServers: config.iceServers }));
 
 // Shows which translation and voice services work from this server (no secrets).
 const diagLimiter = rateLimit({ windowMs: 60 * 1000, limit: 5 });
