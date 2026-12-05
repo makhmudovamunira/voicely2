@@ -270,3 +270,5 @@ h1, h2, h3, h4 { margin: 0; }
   .call-controls { gap: 14px; }
 }
 .line.failed { background: rgba(239,68,68,.35); }
+.call-notice { background: rgba(255,255,255,.14); color: #fff; padding: 8px 12px; border-radius: 10px; margin: 6px 0; max-width: 520px; text-align: center; cursor: pointer; }
+.live-badge { opacity: .85; }

@@ -93,7 +93,13 @@ const providers = {
     if (Number(data.responseStatus) !== 200 || /MYMEMORY WARNING/i.test(data.responseData?.translatedText || '')) {
       throw new Error(data.responseDetails || 'mymemory error');
     }
-    return { text: decodeEntities(data.responseData.translatedText), detected: source };
+    const out = decodeEntities(data.responseData.translatedText);
+    // MyMemory may answer from its translation memory with a loosely matching
+    // sentence from someone else's text: extra words and numbers that were never said.
+    const match = Number(data.responseData.match);
+    if (Number.isFinite(match) && match > 0 && match < 0.5) throw new Error(`mymemory weak match ${match}`);
+    if (addsNumbers(text, out)) throw new Error('mymemory added numbers');
+    return { text: out, detected: source };
   },
 
   async mock(text, target) {
@@ -109,6 +115,13 @@ function providerChain() {
   if (config.translate.azureKey) chain.push('azure');
   chain.push('microsoft', 'gtx', 'mymemory');
   return chain;
+}
+
+/** True when the translation contains numbers that the original did not have. */
+export function addsNumbers(input, output) {
+  const nums = (s) => new Set(String(s).match(/\d+/g) || []);
+  const before = nums(input);
+  return [...nums(output)].some((n) => !before.has(n));
 }
 
 function decodeEntities(s) {

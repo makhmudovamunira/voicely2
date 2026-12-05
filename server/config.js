@@ -24,6 +24,17 @@ export const config = {
     azureKey: process.env.AZURE_SPEECH_KEY,
     azureRegion: process.env.AZURE_SPEECH_REGION || 'westeurope',
   },
+  // WebRTC servers for the live voice. STUN finds a direct path; on strict networks
+  // (some mobile operators, offices) a TURN relay is needed: set TURN_URL,
+  // TURN_USERNAME and TURN_CREDENTIAL (e.g. a free Metered or Twilio account).
+  iceServers: [
+    { urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] },
+    ...(process.env.TURN_URL ? [{
+      urls: process.env.TURN_URL.split(',').map((u) => u.trim()).filter(Boolean),
+      username: process.env.TURN_USERNAME,
+      credential: process.env.TURN_CREDENTIAL,
+    }] : []),
+  ],
   translate: {
     provider: process.env.TRANSLATE_PROVIDER || 'auto',
     googleApiKey: process.env.GOOGLE_TRANSLATE_API_KEY,

@@ -14,12 +14,33 @@ export function serverSttAvailable() {
   return Boolean(config.tts.azureKey);
 }
 
+function confidenceOf(result) {
+  try {
+    const best = JSON.parse(result.json)?.NBest?.[0];
+    return typeof best?.Confidence === 'number' ? best.Confidence : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Background noise, a TV or the other side's voice often comes back as one or
+ * two low-confidence words. Longer phrases are kept even when unsure.
+ */
+export function isLikelyNoise(text, confidence) {
+  if (typeof confidence !== 'number' || confidence <= 0) return false;
+  const words = String(text).trim().split(/\s+/).length;
+  return (words <= 2 && confidence < 0.5) || confidence < 0.3;
+}
+
 export function createRecognizer(lang, { onInterim, onPhrase, onError }) {
   const speechConfig = sdk.SpeechConfig.fromSubscription(config.tts.azureKey, config.tts.azureRegion);
   speechConfig.speechRecognitionLanguage = LOCALES[lang] || 'en-US';
   // End a phrase after a short pause so the listener hears it sooner (default is ~1 s+).
   speechConfig.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, '600');
   speechConfig.setProfanity(sdk.ProfanityOption.Raw);
+  // Detailed results carry a confidence score, used to drop noise recognised as words.
+  speechConfig.outputFormat = sdk.OutputFormat.Detailed;
 
   const format = sdk.AudioStreamFormat.getWaveFormatPCM(16000, 16, 1);
   const push = sdk.AudioInputStream.createPushStream(format);
@@ -27,7 +48,12 @@ export function createRecognizer(lang, { onInterim, onPhrase, onError }) {
 
   recognizer.recognizing = (_s, e) => onInterim?.(e.result.text || '');
   recognizer.recognized = (_s, e) => {
-    if (e.result.reason === sdk.ResultReason.RecognizedSpeech && e.result.text) onPhrase?.(e.result.text);
+    if (e.result.reason !== sdk.ResultReason.RecognizedSpeech || !e.result.text) {
+      onInterim?.('');
+      return;
+    }
+    if (isLikelyNoise(e.result.text, confidenceOf(e.result))) { onInterim?.(''); return; }
+    onPhrase?.(e.result.text);
   };
   recognizer.canceled = (_s, e) => {
     if (e.reason === sdk.CancellationReason.Error) onError?.(e.errorDetails || 'recognition error');

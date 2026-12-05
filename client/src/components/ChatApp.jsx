@@ -20,6 +20,11 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
   const [incoming, setIncoming] = useState(null);
   const [toast, setToast] = useState('');
   const [serverStt, setServerStt] = useState(false);
+  const [iceServers, setIceServers] = useState(null);
+  // Live-voice signals can arrive before the call screen is ready (the caller
+  // sends its offer the moment we accept): keep them until it is.
+  const signalBuffer = useRef([]);
+  const signalSink = useRef(null);
   const socketRef = useRef(null);
   const listeners = useRef(new Set());
   const callRef = useRef(null);
@@ -41,7 +46,7 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
   }, []);
 
   useEffect(() => {
-    api('/config').then((c) => { setServerVoice(Boolean(c.serverVoice)); setServerStt(Boolean(c.serverStt)); }).catch(() => {});
+    api('/config').then((c) => { setServerVoice(Boolean(c.serverVoice)); setServerStt(Boolean(c.serverStt)); setIceServers(c.iceServers || null); }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -81,10 +86,27 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
     socket.on('call:phrase', (p) => emit('call:phrase', p));
     socket.on('call:interim', (p) => emit('call:interim', p));
     socket.on('call:stt-error', (p) => emit('call:stt-error', p));
+    socket.on('call:signal', (p) => {
+      if (signalSink.current) signalSink.current(p);
+      else signalBuffer.current = [...signalBuffer.current.slice(-100), p];
+    });
     return () => { socket.disconnect(); stopRingtone(); };
   }, [loadConversations, onLogout, showToast]);
 
   useEffect(() => { loadConversations(); }, [user.language, loadConversations]);
+
+  /**
+   * The call screen's live voice takes the signals: first the ones that arrived
+   * before it was ready, then each new one. Returns a function to stop.
+   */
+  const onSignals = useCallback((callId, fn) => {
+    const early = signalBuffer.current.filter((p) => p.callId === callId);
+    signalBuffer.current = [];
+    const sink = (p) => { if (p.callId === callId) fn(p); };
+    signalSink.current = sink;
+    early.forEach(fn);
+    return () => { if (signalSink.current === sink) signalSink.current = null; };
+  }, []);
 
   const subscribe = useCallback((fn) => {
     listeners.current.add(fn);
@@ -197,7 +219,7 @@ export default function ChatApp({ user, onUserChange, onLogout, initialConversat
         )}
       </main>
 
-      {call && <CallScreen call={call} user={user} serverStt={serverStt} socket={socketRef.current} subscribe={subscribe} onHangup={hangup} />}
+      {call && <CallScreen call={call} user={user} serverStt={serverStt} iceServers={iceServers} socket={socketRef.current} subscribe={subscribe} onSignals={onSignals} onHangup={hangup} />}
       {incoming && !call && <IncomingCall invite={incoming} lang={user.language} onAccept={acceptCall} onDecline={declineCall} />}
       {toast && <div className="toast">{toast}</div>}
 

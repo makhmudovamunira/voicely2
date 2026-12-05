@@ -1,6 +1,6 @@
 import { getToken } from './api.js';
 import { langInfo } from './i18n.js';
-import { cleanPhrase } from './phrase-filter.js';
+import { cleanPhrase, makeCumulativeTrimmer } from './phrase-filter.js';
 
 const Recognition = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition);
 
@@ -14,7 +14,10 @@ export const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in wi
  */
 export class Listener {
   constructor(lang, { onInterim, onPhrase, onError, onState }) {
+    this.code = langInfo(lang).code;
     this.lang = langInfo(lang).speech;
+    this.trim = makeCumulativeTrimmer();
+    this.phraseStart = 0; // when the words of the current phrase started coming in
     this.cb = { onInterim, onPhrase, onError, onState };
     this.wanted = false; // should be listening (call active, not muted)
     this.paused = false; // temporarily paused while translation plays
@@ -45,21 +48,25 @@ export class Listener {
     rec.maxAlternatives = 1;
     rec.onresult = (e) => {
       let interim = '';
+      if (!this.phraseStart) this.phraseStart = Date.now();
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const r = e.results[i];
         const text = r[0].transcript.trim();
         if (r.isFinal) {
-          const clean = cleanPhrase(text);
-          // Drop noise: stray numbers/symbols, and very unsure results when the browser reports confidence.
-          const unsure = typeof r[0].confidence === 'number' && r[0].confidence > 0 && r[0].confidence < 0.35;
-          if (clean && !unsure) this.cb.onPhrase?.(clean);
-        } else if (cleanPhrase(text)) interim += `${text} `;
+          const phrase = acceptFinal(text, r[0].confidence, this.code, this.trim);
+          if (phrase) this.cb.onPhrase?.(phrase, { startedAt: this.phraseStart, endedAt: Date.now() });
+          this.phraseStart = 0;
+        } else if (cleanPhrase(text, this.code)) interim += `${text} `;
       }
+      if (interim) this.phraseStart ||= Date.now();
       this.cb.onInterim?.(interim.trim());
     };
     rec.onerror = (e) => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'language-not-supported') {
         this.wanted = false;
+        this.cb.onError?.(e.error);
+      } else if (e.error === 'audio-capture') {
+        // Some phones cannot give the microphone to two users at once (live voice + recognition).
         this.cb.onError?.(e.error);
       }
     };
@@ -77,6 +84,7 @@ export class Listener {
   }
 
   _halt() {
+    this.phraseStart = 0;
     const rec = this.rec;
     this.rec = null;
     this.running = false;
@@ -84,6 +92,22 @@ export class Listener {
     if (rec) { rec.onresult = null; try { rec.abort(); } catch { /* ignore */ } }
     this.cb.onInterim?.('');
   }
+}
+
+/**
+ * Decide whether a final recognition result is sent as a phrase. Returns the
+ * text to send, or '' to drop it: noise and filler sounds, very unsure short
+ * results (noise or the other side's voice heard as a word or two), and the
+ * repeated start of a sentence that Android Chrome sends again with each result.
+ */
+export function acceptFinal(text, confidence, lang, trim = (t) => t) {
+  const clean = cleanPhrase(text, lang);
+  if (!clean) return '';
+  if (typeof confidence === 'number' && confidence > 0) {
+    const words = clean.split(/\s+/).length;
+    if (confidence < 0.3 || (words <= 2 && confidence < 0.5)) return '';
+  }
+  return cleanPhrase(trim(clean), lang);
 }
 
 /**
@@ -207,11 +231,18 @@ function speakWithBrowser(text, lang) {
     const voice = pickVoice(lang);
     if (voice) { u.voice = voice; u.lang = voice.lang; }
     u.rate = 1.05;
-    u.onend = resolve;
-    u.onerror = resolve;
+    let done = false;
+    const finish = () => { if (!done) { done = true; clearInterval(poll); resolve(); } };
+    u.onend = finish;
+    u.onerror = finish;
     window.speechSynthesis.speak(u);
-    // Safety net: some browsers never fire onend.
-    setTimeout(resolve, 2000 + text.length * 120);
+    // Safety net: some browsers never fire onend. Do not give up while it is still
+    // speaking, or the microphone would come back on and hear the translation.
+    const startedAt = Date.now();
+    const poll = setInterval(() => {
+      const waited = Date.now() - startedAt;
+      if ((!window.speechSynthesis.speaking && waited > 1500) || waited > 4000 + text.length * 200) finish();
+    }, 250);
   });
 }
 
@@ -275,6 +306,7 @@ export class SpeechQueue {
     this.items = [];
     this.busy = false;
     this.enabled = true;
+    this.tailMs = 300; // the room still echoes a moment after the speaker stops
     this.cb = { onStart, onIdle };
   }
 
@@ -298,6 +330,8 @@ export class SpeechQueue {
     this.busy = true;
     this.cb.onStart?.();
     try { await speakPhrase(item.text, item.lang, item.voice, item.audio); } catch { /* keep going */ }
+    // Stay busy a moment after the last phrase: the room still echoes it.
+    if (this.items.length === 0 && this.tailMs) await new Promise((r) => setTimeout(r, this.tailMs));
     this.busy = false;
     this._next();
   }

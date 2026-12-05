@@ -71,6 +71,16 @@ So'ng Render → xizmatingiz → **Environment** → shu kalitlarni qo'shing →
 
 Azure kalitini olish: https://portal.azure.com → "Speech service" yarating (Free F0 tarifi) → **Keys and Endpoint** bo'limidan kalit va regionni Render → Environment ga qo'shing.
 
+## Jonli ovoz (telefondagidek)
+
+Qo'ng'iroq ulangan zahoti suhbatdoshning **o'z ovozi** jonli eshitiladi (WebRTC, to'g'ridan-to'g'ri qurilmadan qurilmaga). Tarjima ovozi bir lahzadan keyin uning ustidan, balandroq eshitiladi. Tarjima o'qilayotganda asl ovoz pasayadi. 🗣️ tugmasi asl ovozni o'chiradi yoki yoqadi.
+
+- Ko'p tarmoqlarda qo'shimcha sozlash kerak emas (Google STUN serveri ishlatiladi).
+- Ba'zi mobil operatorlar va ofis tarmoqlarida to'g'ridan-to'g'ri ulanish bo'lmaydi ("jonli ovoz ulanmadi" chiqadi, tarjima esa ishlayveradi). Bunday holda TURN server kerak: `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` (masalan, Metered.ca bepul tarifi).
+- Quloqchinsiz gaplashganda tarjima yoki suhbatdosh ovozi karnaydan chiqayotgan paytda eshitilgan "gaplar" yuborilmaydi, shunda begona so'zlar suhbatga qo'shilmaydi. Eng toza natija uchun quloqchin taqing.
+
+**Brauzerda sinash:** `npm run build`, keyin `npm run test:e2e` (PostgreSQL kerak): ikki va uch Chromium oynasi orasida haqiqiy qo'ng'iroq qilib, jonli ovoz va tarjimani tekshiradi.
+
 ## Texnologiyalar
 
 | Qism | Texnologiya |

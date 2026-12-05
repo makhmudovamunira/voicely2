@@ -145,3 +145,32 @@ test('speech queue plays phrases in order and reports start/idle', async () => {
   assert.equal(played.length, 2);
   assert.deepEqual(events, ['start', 'start', 'idle']);
 });
+
+// ---------- Stray words from the browser recogniser ----------
+const { acceptFinal, SpeechQueue } = voice;
+const { makeCumulativeTrimmer } = await import('../src/phrase-filter.js');
+
+test('final results: noise, unsure short words and Android repeats are not sent', () => {
+  assert.equal(acceptFinal('hmm', 0.9, 'uz'), '');
+  assert.equal(acceptFinal('12 3', 0.9, 'uz'), '');
+  assert.equal(acceptFinal('yes okay', 0.4, 'en'), ''); // short and unsure: noise or the other side
+  assert.equal(acceptFinal('Ertaga soat beshda uchrashamiz', 0.4, 'uz'), 'Ertaga soat beshda uchrashamiz');
+  assert.equal(acceptFinal('Salom', 0, 'uz'), 'Salom'); // Android reports no confidence
+  assert.equal(acceptFinal('1 oz kuting', 0.9, 'uz'), 'bir oz kuting');
+  const trim = makeCumulativeTrimmer();
+  assert.equal(acceptFinal('Salom', 0.9, 'uz', trim), 'Salom');
+  assert.equal(acceptFinal('Salom qalaysan', 0.9, 'uz', trim), 'qalaysan');
+  assert.equal(acceptFinal('Salom qalaysan', 0.9, 'uz', trim), '');
+});
+
+test('speech queue reports idle once, after the echo tail, not between phrases', async () => {
+  const events = [];
+  const q = new SpeechQueue({ onStart: () => events.push('start'), onIdle: () => events.push('idle') });
+  q.tailMs = 30;
+  q.push('Hello', 'en', 'female');
+  await new Promise((r) => setTimeout(r, 5));
+  q.push('World', 'en', 'female');
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(events.filter((e) => e === 'idle').length, 1);
+  assert.equal(events.at(-1), 'idle');
+});
